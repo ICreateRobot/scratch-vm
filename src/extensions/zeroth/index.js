@@ -1,19 +1,101 @@
 const BlockType = require('../../extension-support/block-type');
 const ArgumentType = require('../../extension-support/argument-type');
 
-const blockIconURI = 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNDAiIGhlaWdodD0iNDAiIHZpZXdCb3g9IjAgMCA0MCA0MCIgeG1sbnM0Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU+cGVuLWljb248L3RpdGxlPjxnIHN0cm9rZT0iIzU3NUU3NSIgZmlsbD0ibm9uZSIgZmlsbC1ydWxlPSJldmVub2RkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik04Ljc1MyAzNC42MDJsLTQuMjUgMS43OCAxLjc4My00LjIzN2MxLjIxOC0yLjg5MiAyLjkwNy01LjQyMyA1LjAzLTcuNTM4TDMxLjA2NiA0LjkzYy44NDYtLjg0MiAyLjY1LS40MSA0LjAzMi45NjcgMS4zOCAxLjM3NSAxLjgxNiAzLjE3My45NyA0LjAxNUwxNi4zMTggMjkuNTljLTIuMTIzIDIuMTE2LTQuNjY0IDMuOC03LjU2NSA1LjAxMiIgZmlsbD0iI0ZGRiIvPjxwYXRoIGQ9Ik0yOS40MSA2LjExcy00LjQ1LTIuMzc4LTguMjAyIDUuNzcyYy0xLjczNCAzLjc2Ni00LjM1IDEuNTQ2LTQuMzUgMS41NDYiLz48cGF0aCBkPSJNMzYuNDIgOC44MjVjMCAuNDYzLS4xNC44NzMtLjQzMiAxLjE2NGwtOS4zMzUgOS4zYy4yODItLjI5LjQxLS42NjguNDEtMS4xMiAwLS44NzQtLjUwNy0xLjk2My0xLjQwNi0yLjg2OC0xLjM2Mi0xLjM1OC0zLjE0Ny0xLjgtNC4wMDItLjk5TDMwLjk5IDUuMDFjLjg0NC0uODQgMi42NS0uNDEgNC4wMzUuOTYuODk4LjkwNCAxLjk4MiAxLjM5NiAyLjg1NU0xMC41MTUgMzMuNzc0Yy0uNTczLjMwMi0xLjE1Ny41Ny0xLjc2NC44M0w0LjUgMzYuMzgybDEuNzg2LTQuMjM1Yy4yNTgtLjYwNC41My0xLjE4Ni44MzMtLTEuNzU3LjY5LjE4MyAxLjQ0OC42MjUgMi4xMDggMS4yODIuNjYuNjU4IDEuMTAyIDEuNDEyIDEuMjg3IDIuMTAyIiBmaWxsPSIjNEM5N0ZGIi8+PC9nPjwvc3ZnPg==';
-
 const currentMode = require('../../util/mode');
 const formatMessage = require('format-message');
-const socket = require('../../util/localSocket');
-// AK: ak_29173d2e9ee25d21112ccd0388f11e03
-// SK:4b26ff2f4cd045822b40f238b87d05e32e06c8b9b5482f6856adb517097c4a01
-//CN0125MH00100106066
+
+const STORAGE_KEY = 'zeroth.websocket.config';
+const DEFAULT_PORT = '12344';
+const VERSION = '1.0';
+const blockico=require('./zerothLogo.png')
+
+// 动作执行等待 robot.action.event 的最长等待时间（毫秒）
+const ACTION_EVENT_TIMEOUT = 60000;
+
+const JOINTS = [
+    'left_shoulder_pitch',
+    'left_shoulder_yaw',
+    'left_elbow_yaw',
+    'left_gripper',
+    'right_shoulder_pitch',
+    'right_shoulder_yaw',
+    'right_elbow_yaw',
+    'right_gripper',
+    'left_hip_yaw',
+    'left_hip_roll',
+    'left_hip_pitch',
+    'left_knee',
+    'left_ankle_pitch',
+    'left_ankle_roll',
+    'right_hip_yaw',
+    'right_hip_roll',
+    'right_hip_pitch',
+    'right_knee',
+    'right_ankle_pitch',
+    'right_ankle_roll'
+];
+
+// 夹爪保留槽位索引（发送时需强制置 0）
+const RESERVED_GRIPPER_INDEXES = [3, 7];
+
+// 下半身关节单次设置允许的最大角度变化量（度）
+// 关节名包含 hip / knee / ankle 视为下半身关节，可在此直接修改上限
+const MAX_LOWER_BODY_DELTA = 10;
+
+// 下半身关节关键字
+const LOWER_BODY_KEYWORDS = ['hip', 'knee', 'ankle'];
+
+const JOINT_STATUS = {
+    0: '运动',
+    1: '锁舵',
+    2: '卸力',
+    '-1': '故障'
+};
+
+const blockIconURI =
+    'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNDAiIGhlaWdodD0iNDAiIHZpZXdCb3g9IjAgMCA0MCA0MCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU+cGVuLWljb248L3RpdGxlPjxnIHN0cm9rZT0iIzU3NUU3NSIgZmlsbD0ibm9uZSIgZmlsbC1ydWxlPSJldmVub2RkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik04Ljc1MyAzNC42MDJsLTQuMjUgMS43OCAxLjc4My00LjIzN2MxLjIxOC0yLjg5MiAyLjkwNy01LjQyMyA1LjAzLTcuNTM4TDMxLjA2NiA0LjkzYy44NDYtLjg0MiAyLjY1LS40MSA0LjAzMi45NjcgMS4zOCAxLjM3NSAxLjgxNiAzLjE3My45NyA0LjAxNUwxNi4zMTggMjkuNTljLTIuMTIzIDIuMTE2LTQuNjY0IDMuOC03LjU2NSA1LjAxMiIgZmlsbD0iI0ZGRiIvPjxwYXRoIGQ9Ik0yOS40MSA2LjExcy00LjQ1LTIuMzc4LTguMjAyIDUuNzcyYy0xLjczNCAzLjc2Ni00LjM1IDEuNTQ2LTQuMzUgMS41NDYiLz48cGF0aCBkPSJNMzYuNDIgOC44MjVjMCAuNDYzLS4xNC44NzMtLjQzMiAxLjE2NGwtOS4zMzUgOS4zYy4yODItLjI5LjQxLS42NjguNDEtMS4xMiAwLS44NzQtLjUwNy0xLjk2My0xLjQwNi0yLjg2OC0xLjM2Mi0xLjM1OC0zLjE0Ny0xLjgtNC4wMDItLjk5TDMwLjk5IDUuMDFjLjg0NC0uODQgMi42NS0uNDEgNC4wMzUuOTYuODk4LjkwNCAxLjk4MiAxLjM5NiAyLjg1NSA0Ljg3NSIvPjwvZz48L3N2Zz4=';
+
 class Zeroth {
     constructor(runtime) {
         this.runtime = runtime;
 
         this.mode = true;
+
+        this.ws = null;
+
+        this.connected = false;
+
+        this.connecting = false;
+
+        this.pendingRequests = new Map();
+
+        // 等待 robot.action.event 的 waiter: trace -> { resolve, reject, timer }
+        this._actionWaiters = new Map();
+
+        // 头部按键当前是否按下（由 hardware.key.event 维护）
+        this.headKeyPressed = false;
+
+        this.modal = null;
+
+        this.lastStatus = null;
+
+        this.lastAngles = null;
+
+        this.lastEmoji = null;
+
+        // 设置关节角度的串行队列
+        this._angleSetQueue = Promise.resolve();
+
+        // 全局中止标志：收到 stopAll 时置 true，所有阻塞轮询/队列检测到后停止
+        this._aborted = false;
+        // 每次 stopAll 递增，用于让旧的阻塞循环识别自己已被作废
+        this._abortToken = 0;
+
+        // 心跳相关
+        this.heartbeatTimer = null;
+        this.heartbeatMissCount = 0;
+
+        this.config = this.loadConfig();
 
         this.channelMode = new BroadcastChannel('mode');
 
@@ -22,40 +104,1566 @@ class Zeroth {
             currentMode.setMode(event.data);
         });
 
-        if (!socket.getSocket()) {
-            socket.setSocket();
+        // 全局停止广播：通知所有正在阻塞/发送中的指令立即停止
+        this.stopAll = new BroadcastChannel('stopAll');
+        this.stopAll.addEventListener('message', () => {
+            this.abortAll();
+        });
+
+        // 页面刷新后，尝试恢复之前的连接
+        if (this.config.autoConnect && this.config.ip) {
+            setTimeout(() => {
+                this.connectSocket();
+            }, 1000);
+        }
+    }
+
+    /**
+     * 中止所有正在进行的阻塞操作与串行队列
+     */
+    abortAll() {
+        console.log('收到 stopAll，正在中止所有阻塞指令');
+
+        this._aborted = true;
+        this._abortToken += 1;
+
+        // 立即中止所有 pending 请求
+        this.rejectAllPending(new Error('收到全局停止指令'));
+
+        // 立即中止所有等待 robot.action.event 的动作
+        this.rejectAllActionWaiters(new Error('收到全局停止指令'));
+
+        // 释放串行队列，避免后续积木因上一个未完成而卡住
+        this._angleSetQueue = Promise.resolve();
+
+        // 下一轮事件循环后自动复位，允许用户重新执行指令
+        setTimeout(() => {
+            this._aborted = false;
+        }, 0);
+    }
+
+    /**
+     * 供阻塞循环检查是否应中止
+     */
+    isAborted(token) {
+        return this._aborted || this._abortToken !== token;
+    }
+
+    /**
+     * 是否下半身关节（名称包含 hip / knee / ankle）
+     */
+    isLowerBodyJoint(joint) {
+        const name = String(joint || '').toLowerCase();
+        return LOWER_BODY_KEYWORDS.some(keyword => name.includes(keyword));
+    }
+
+    /**
+     * 显示 toast 提示
+     */
+    showToast(message, duration = 3000) {
+        // 如果 toast 容器不存在，则创建一个
+        let container = document.getElementById('toast-container');
+        if (!container) {
+            container = document.createElement('div');
+            container.id = 'toast-container';
+            Object.assign(container.style, {
+                position: 'fixed',
+                top: '20px',
+                right: '20px',
+                zIndex: 9999,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '10px'
+            });
+            document.body.appendChild(container);
         }
 
-        /*
-         * 乐享 API 配置
-         */
-        this.configData = {
-            accessKey: '',
-            secret: '',
-            deviceSN: '',
-            deviceTypeId: '2'
+        // 创建 toast 元素
+        const toast = document.createElement('div');
+
+        toast.textContent = message;
+
+        // 样式设置
+        Object.assign(toast.style, {
+            background: '#333',
+            color: '#fff',
+            padding: '10px 20px',
+            borderRadius: '8px',
+            boxShadow: '0 2px 8px rgba(0,0,0,0.2)',
+            opacity: '0',
+            transform: 'translateY(-20px)',
+            transition: 'opacity 0.3s ease, transform 0.3s ease',
+            maxWidth: '300px'
+        });
+
+        // 添加 toast 到容器
+        container.appendChild(toast);
+
+        // 强制触发重绘以启用动画
+        requestAnimationFrame(() => {
+            toast.style.opacity = '1';
+            toast.style.transform = 'translateY(0)';
+        });
+
+        // duration 毫秒后移除
+        setTimeout(() => {
+            toast.style.opacity = '0';
+            toast.style.transform = 'translateY(-20px)';
+            setTimeout(() => {
+                toast.remove();
+                // 若容器内无子元素则移除容器
+                if (container.children.length === 0) {
+                    container.remove();
+                }
+            }, 300); // 等动画结束
+        }, duration);
+    }
+
+    /**
+     * UUID v4
+     */
+    generateUUID() {
+        if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+            return crypto.randomUUID();
+        }
+
+        const bytes = new Uint8Array(16);
+        crypto.getRandomValues(bytes);
+
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+
+        const hex = Array.from(bytes, b =>
+            b.toString(16).padStart(2, '0')
+        ).join('');
+
+        return [
+            hex.slice(0, 8),
+            hex.slice(8, 12),
+            hex.slice(12, 16),
+            hex.slice(16, 20),
+            hex.slice(20)
+        ].join('-');
+    }
+
+    /**
+     * 读取连接配置
+     */
+    loadConfig() {
+        try {
+            const data = localStorage.getItem(STORAGE_KEY);
+
+            if (data) {
+                return {
+                    ip: JSON.parse(data).ip || '',
+                    port: JSON.parse(data).port || DEFAULT_PORT,
+                    autoConnect: JSON.parse(data).autoConnect !== false
+                };
+            }
+        } catch (error) {
+            console.error('读取配置失败:', error);
+        }
+
+        return {
+            ip: '',
+            port: DEFAULT_PORT,
+            autoConnect: true
+        };
+    }
+
+    /**
+     * 保存连接配置
+     */
+    saveConfig() {
+        try {
+            localStorage.setItem(
+                STORAGE_KEY,
+                JSON.stringify(this.config)
+            );
+        } catch (error) {
+            console.error('保存配置失败:', error);
+        }
+    }
+
+    /**
+     * 获取连接状态
+     */
+    getConnectionStatus() {
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+            return '已连接';
+        }
+
+        if (this.ws && this.ws.readyState === WebSocket.CONNECTING) {
+            return '连接中';
+        }
+
+        return '未连接';
+    }
+
+    /**
+     * 创建连接弹窗
+     */
+    showConnectDialog() {
+        if (!document || !document.body) return;
+
+        if (this.modal) {
+            this.updateModalStatus();
+            return;
+        }
+
+        const overlay = document.createElement('div');
+
+        overlay.style.cssText = `
+            position: fixed;
+            inset: 0;
+            z-index: 999999;
+            background: rgba(0,0,0,0.45);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: Arial, sans-serif;
+        `;
+
+        const panel = document.createElement('div');
+
+        panel.style.cssText = `
+            width: 420px;
+            max-width: calc(100vw - 32px);
+            background: white;
+            border-radius: 12px;
+            padding: 24px;
+            box-sizing: border-box;
+            box-shadow: 0 8px 35px rgba(0,0,0,0.2);
+            color: #333;
+        `;
+
+        panel.innerHTML = `
+            <div style="
+                display:flex;
+                justify-content:space-between;
+                align-items:center;
+                margin-bottom:24px;
+            ">
+                <div style="font-size:20px;font-weight:bold;">
+                    ${formatMessage({
+                        id: 'zeroth.connectDialog.title',
+                        default: 'Robot Device Connection',
+                        description: 'zeroth.connectDialog.title'
+                    })}
+                </div>
+
+                <button id="zeroth-close" style="
+                    border:none;
+                    background:transparent;
+                    font-size:25px;
+                    cursor:pointer;
+                    color:#777;
+                ">×</button>
+            </div>
+
+            <div style="margin-bottom:16px;">
+                <label style="display:block;margin-bottom:8px;">
+                    ${formatMessage({
+                        id: 'zeroth.connectDialog.ipLabel',
+                        default: 'Device IP Address',
+                        description: 'zeroth.connectDialog.ipLabel'
+                    })}
+                </label>
+
+                <input id="zeroth-ip"
+                    placeholder="${formatMessage({
+                        id: 'zeroth.connectDialog.ipPlaceholder',
+                        default: 'e.g. 192.168.20.117',
+                        description: 'zeroth.connectDialog.ipPlaceholder'
+                    })}"
+                    style="
+                        width:100%;
+                        box-sizing:border-box;
+                        padding:11px;
+                        border:1px solid #ddd;
+                        border-radius:6px;
+                        font-size:14px;
+                        outline:none;
+                    ">
+            </div>
+
+            <div style="margin-bottom:20px;">
+                <label style="display:block;margin-bottom:8px;">
+                    ${formatMessage({
+                        id: 'zeroth.connectDialog.portLabel',
+                        default: 'Port',
+                        description: 'zeroth.connectDialog.portLabel'
+                    })}
+                </label>
+
+                <input id="zeroth-port"
+                    value="12344"
+                    style="
+                        width:100%;
+                        box-sizing:border-box;
+                        padding:11px;
+                        border:1px solid #ddd;
+                        border-radius:6px;
+                        font-size:14px;
+                        outline:none;
+                    ">
+            </div>
+
+            <div style="
+                background:#f6f7f9;
+                border-radius:7px;
+                padding:13px;
+                margin-bottom:20px;
+            ">
+                <div style="font-size:13px;color:#777;">
+                    ${formatMessage({
+                        id: 'zeroth.connectDialog.wsAddressLabel',
+                        default: 'WebSocket Address',
+                        description: 'zeroth.connectDialog.wsAddressLabel'
+                    })}
+                </div>
+
+                <div id="zeroth-url"
+                    style="font-size:14px;margin-top:5px;word-break:break-all;">
+                    ws://IP:12344/ws
+                </div>
+
+                <div style="
+                    margin-top:14px;
+                    display:flex;
+                    align-items:center;
+                    gap:8px;
+                ">
+                    <span id="zeroth-dot" style="
+                        width:9px;
+                        height:9px;
+                        background:#999;
+                        border-radius:50%;
+                    "></span>
+
+                    <span id="zeroth-status">
+                        ${formatMessage({
+                            id: 'zeroth.connectDialog.statusDisconnected',
+                            default: 'Disconnected',
+                            description: 'zeroth.connectDialog.statusDisconnected'
+                        })}
+                    </span>
+                </div>
+            </div>
+
+            <div id="zeroth-error" style="
+                color:#e74c3c;
+                font-size:13px;
+                margin-bottom:12px;
+                min-height:18px;
+            "></div>
+
+            <div style="display:flex;gap:12px;">
+                <button id="zeroth-connect" style="
+                    flex:1;
+                    padding:12px;
+                    border:0;
+                    border-radius:7px;
+                    background:#9400d3;
+                    color:white;
+                    font-size:14px;
+                    cursor:pointer;
+                ">${formatMessage({
+                    id: 'zeroth.connectDialog.connectButton',
+                    default: 'Connect',
+                    description: 'zeroth.connectDialog.connectButton'
+                })}</button>
+
+                <button id="zeroth-disconnect" style="
+                    flex:1;
+                    padding:12px;
+                    border:0;
+                    border-radius:7px;
+                    background:#e74c3c;
+                    color:white;
+                    font-size:14px;
+                    cursor:pointer;
+                ">${formatMessage({
+                    id: 'zeroth.connectDialog.disconnectButton',
+                    default: 'Disconnect',
+                    description: 'zeroth.connectDialog.disconnectButton'
+                })}</button>
+            </div>
+        `;
+
+        overlay.appendChild(panel);
+        document.body.appendChild(overlay);
+
+        this.modal = {
+            overlay,
+            panel
         };
 
-        /*
-         * API 地址
-         */
-        this.baseURL = 'https://api-open-test.joyin-ai.com';
+        const ipInput = panel.querySelector('#zeroth-ip');
+        const portInput = panel.querySelector('#zeroth-port');
 
-        /*
-         * 保存已经生成的 Nonce
-         */
-        this.usedNonces = new Set();
+        const urlText = panel.querySelector('#zeroth-url');
 
-        /*
-         * 加载配置
-         */
-        this.loadConfig();
+        ipInput.value = this.config.ip;
+        portInput.value = this.config.port || DEFAULT_PORT;
 
-        /*
-         * 注入 CSS
-         */
-        this.injectConfigModalStyle();
-        this.injectDeviceModalStyle();
+        const updateURL = () => {
+            const ip = ipInput.value.trim();
+            const port = portInput.value.trim() || DEFAULT_PORT;
+
+            urlText.textContent = ip
+                ? `ws://${ip}:${port}/ws`
+                : `ws://IP:${port}/ws`;
+        };
+
+        ipInput.addEventListener('input', updateURL);
+        portInput.addEventListener('input', updateURL);
+
+        updateURL();
+
+        panel.querySelector('#zeroth-close').onclick = () => {
+            this.closeConnectDialog();
+        };
+
+        panel.querySelector('#zeroth-connect').onclick = () => {
+            const ip = ipInput.value.trim();
+            const port = portInput.value.trim() || DEFAULT_PORT;
+
+            if (!ip) {
+                this.showError(formatMessage({
+                    id: 'zeroth.connectDialog.errorNoIp',
+                    default: 'Please enter device IP address',
+                    description: 'zeroth.connectDialog.errorNoIp'
+                }));
+                return;
+            }
+
+            if (!/^\d+$/.test(port) ||
+                Number(port) < 1 ||
+                Number(port) > 65535) {
+                this.showError(formatMessage({
+                    id: 'zeroth.connectDialog.errorInvalidPort',
+                    default: 'Please enter a valid port number',
+                    description: 'zeroth.connectDialog.errorInvalidPort'
+                }));
+                return;
+            }
+
+            this.config.ip = ip;
+            this.config.port = port;
+            this.config.autoConnect = true;
+
+            this.saveConfig();
+
+            this.connectSocket();
+        };
+
+        panel.querySelector('#zeroth-disconnect').onclick = () => {
+            this.disconnectSocket();
+        };
+
+        this.updateModalStatus();
+    }
+
+    /**
+     * 关闭弹窗，不断开连接
+     */
+    closeConnectDialog() {
+        if (this.modal) {
+            this.modal.overlay.remove();
+            this.modal = null;
+        }
+    }
+
+    /**
+     * 显示错误
+     */
+    showError(message) {
+        if (!this.modal) return;
+
+        this.modal.panel.querySelector(
+            '#zeroth-error'
+        ).textContent = message;
+    }
+
+    /**
+     * 更新弹窗状态
+     */
+    updateModalStatus() {
+        if (!this.modal) return;
+
+        const panel = this.modal.panel;
+
+        const status = this.getConnectionStatus();
+
+        const statusText = panel.querySelector('#zeroth-status');
+        const dot = panel.querySelector('#zeroth-dot');
+
+        const connectButton = panel.querySelector('#zeroth-connect');
+        const disconnectButton = panel.querySelector('#zeroth-disconnect');
+
+        // 把原始状态文字映射到对应的 i18n id
+        let statusId = 'zeroth.connectDialog.statusDisconnected';
+        let statusDefault = 'Disconnected';
+
+        if (status === '已连接') {
+            statusId = 'zeroth.connectDialog.statusConnected';
+            statusDefault = 'Connected';
+        } else if (status === '连接中') {
+            statusId = 'zeroth.connectDialog.statusConnecting';
+            statusDefault = 'Connecting...';
+        } else if (status === '连接失败') {
+            statusId = 'zeroth.connectDialog.statusError';
+            statusDefault = 'Connection Failed';
+        }
+
+        statusText.textContent = formatMessage({
+            id: statusId,
+            default: statusDefault,
+            description: statusId
+        });
+
+        if (status === '已连接') {
+            dot.style.background = '#27ae60';
+            connectButton.textContent = formatMessage({
+                id: 'zeroth.connectDialog.statusConnected',
+                default: 'Connected',
+                description: 'zeroth.connectDialog.statusConnected'
+            });
+            connectButton.disabled = true;
+            connectButton.style.opacity = '0.6';
+            disconnectButton.disabled = false;
+        } else if (status === '连接中') {
+            dot.style.background = '#f39c12';
+            connectButton.textContent = formatMessage({
+                id: 'zeroth.connectDialog.statusConnecting',
+                default: 'Connecting...',
+                description: 'zeroth.connectDialog.statusConnecting'
+            });
+            connectButton.disabled = true;
+            disconnectButton.disabled = false;
+        } else {
+            dot.style.background = '#e74c3c';
+            connectButton.textContent = formatMessage({
+                id: 'zeroth.connectDialog.connectButton',
+                default: 'Connect',
+                description: 'zeroth.connectDialog.connectButton'
+            });
+            connectButton.disabled = false;
+            connectButton.style.opacity = '1';
+            disconnectButton.disabled = true;
+        }
+    }
+
+    /**
+     * 建立 WebSocket 连接
+     */
+    connectSocket() {
+        if (this.ws &&
+            (this.ws.readyState === WebSocket.OPEN ||
+             this.ws.readyState === WebSocket.CONNECTING)) {
+            this.updateModalStatus();
+            return;
+        }
+
+        const ip = this.config.ip;
+        const port = this.config.port || DEFAULT_PORT;
+
+        if (!ip) {
+            this.showError('请输入设备 IP 地址');
+            return;
+        }
+
+        const url = `ws://${ip}:${port}/ws`;
+
+        this.connecting = true;
+
+        this.updateModalStatus();
+
+        try {
+            const ws = new WebSocket(url);
+
+            this.ws = ws;
+
+            ws.onopen = () => {
+                if (this.ws !== ws) return;
+
+                this.connected = true;
+                this.connecting = false;
+
+                console.log('Zeroth WebSocket 已连接:', url);
+
+                this.updateModalStatus();
+
+                this.startHeartbeat();
+
+                this.fetchAndSaveAngles()
+                    .then(() => console.log('初始关节角度已保存:', this.lastAngles))
+                    .catch(err => console.warn('初始获取关节角度失败:', err.message));
+            };
+
+            ws.onmessage = event => {
+                if (this.ws !== ws) return;
+
+                this.handleMessage(event.data);
+            };
+
+            ws.onerror = error => {
+                console.error('WebSocket 错误:', error);
+
+                this.showError('WebSocket 连接发生错误');
+
+                this.updateModalStatus();
+            };
+
+            ws.onclose = event => {
+                if (this.ws !== ws) return;
+
+                this.connected = false;
+                this.connecting = false;
+                this.ws = null;
+
+                this.lastAngles = null;
+
+                this.stopHeartbeat();
+
+                this.rejectAllPending(
+                    new Error('WebSocket 连接已断开')
+                );
+
+                this.rejectAllActionWaiters(
+                    new Error('WebSocket 连接已断开')
+                );
+
+                console.log('WebSocket 已关闭:', event.code);
+
+                this.updateModalStatus();
+            };
+
+        } catch (error) {
+            this.connecting = false;
+            this.connected = false;
+
+            this.showError(error.message);
+
+            this.updateModalStatus();
+        }
+    }
+
+    /**
+     * 断开连接
+     */
+    disconnectSocket() {
+        const ws = this.ws;
+
+        if (!ws) {
+            this.updateModalStatus();
+            return;
+        }
+
+        this.connected = false;
+        this.connecting = false;
+
+        this.lastAngles = null;
+
+        this.stopHeartbeat();
+
+        this.rejectAllPending(
+            new Error('用户主动断开连接')
+        );
+
+        this.rejectAllActionWaiters(
+            new Error('用户主动断开连接')
+        );
+
+        this.ws = null;
+
+        if (ws.readyState === WebSocket.OPEN ||
+            ws.readyState === WebSocket.CONNECTING) {
+            ws.close(1000, 'User disconnect');
+        }
+
+        this.updateModalStatus();
+    }
+
+    /**
+     * 统一发送协议请求
+     */
+    sendRequest(type, payload = {}, timeout = 5000) {
+        return new Promise((resolve, reject) => {
+            if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+                reject(new Error('设备尚未连接'));
+                return;
+            }
+
+            const trace = this.generateUUID();
+
+            const request = {
+                version: VERSION,
+                type,
+                trace,
+                timestamp: Date.now(),
+                payload
+            };
+
+            const timer = setTimeout(() => {
+                this.pendingRequests.delete(trace);
+                reject(new Error(`请求超时: ${type}`));
+            }, timeout);
+
+            this.pendingRequests.set(trace, {
+                resolve,
+                reject,
+                timer,
+                expectedType: `${type}.response`
+            });
+
+            try {
+                const data = JSON.stringify(request);
+
+                if (new TextEncoder().encode(data).length > 65536) {
+                    clearTimeout(timer);
+                    this.pendingRequests.delete(trace);
+                    reject(new Error('请求超过 64KB 限制'));
+                    return;
+                }
+
+                console.log(data)
+                this.ws.send(data);
+            } catch (error) {
+                clearTimeout(timer);
+                this.pendingRequests.delete(trace);
+                reject(error);
+            }
+        });
+    }
+
+    /**
+     * 返回 trace 供 action 阻塞等待使用
+     * 与 sendRequest 类似，但把 trace 暴露出去
+     */
+    sendActionExecuteRequest(action, parameters = {}, timeout = 5000) {
+        return new Promise((resolve, reject) => {
+            if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+                reject(new Error('设备尚未连接'));
+                return;
+            }
+
+            const trace = this.generateUUID();
+
+            const request = {
+                version: VERSION,
+                type: 'robot.action.execute',
+                trace,
+                timestamp: Date.now(),
+                payload: {
+                    action,
+                    parameters
+                }
+            };
+
+            const timer = setTimeout(() => {
+                this.pendingRequests.delete(trace);
+                reject(new Error(`请求超时: robot.action.execute`));
+            }, timeout);
+
+            this.pendingRequests.set(trace, {
+                resolve: payload => resolve({ trace, payload }),
+                reject,
+                timer,
+                expectedType: 'robot.action.execute.response'
+            });
+
+            try {
+                const data = JSON.stringify(request);
+                console.log(data);
+                this.ws.send(data);
+            } catch (error) {
+                clearTimeout(timer);
+                this.pendingRequests.delete(trace);
+                reject(error);
+            }
+        });
+    }
+
+    /**
+     * 等待指定 trace 的 robot.action.event
+     * succeeded -> resolve(payload)；failed -> reject(Error)
+     * 超时 -> reject(Error)
+     */
+    waitForActionEvent(trace, timeout = ACTION_EVENT_TIMEOUT) {
+        return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+                this._actionWaiters.delete(trace);
+                reject(new Error(`等待动作完成超时（trace: ${trace}）`));
+            }, timeout);
+
+            this._actionWaiters.set(trace, {
+                resolve,
+                reject,
+                timer
+            });
+        });
+    }
+
+    /**
+     * 清理所有等待中的动作事件
+     */
+    rejectAllActionWaiters(error) {
+        for (const [trace, waiter] of this._actionWaiters) {
+            clearTimeout(waiter.timer);
+            try {
+                waiter.reject(error);
+            } catch (e) {
+                // ignore
+            }
+        }
+        this._actionWaiters.clear();
+    }
+
+    /**
+     * 处理服务端响应和事件
+     */
+    handleMessage(rawData) {
+        let message;
+
+        try {
+            message = JSON.parse(rawData);
+        } catch (error) {
+            console.error('收到无效 JSON:', rawData);
+            return;
+        }
+
+        if (!message || typeof message !== 'object') return;
+
+        console.log(message)
+
+        // 匹配请求响应
+        if (message.trace && this.pendingRequests.has(message.trace)) {
+            const pending = this.pendingRequests.get(message.trace);
+
+            if (message.type !== pending.expectedType) {
+                if(message.type!="system.pong" && pending.expectedType!="system.ping.response"){
+                    console.warn('响应类型不匹配:', message.type);
+                    return;
+                }
+            }
+
+            clearTimeout(pending.timer);
+            this.pendingRequests.delete(message.trace);
+
+            const payload = message.payload || {};
+
+            if (payload.code === 0) {
+                pending.resolve(payload);
+            } else {
+                pending.reject(
+                    new Error(
+                        `设备返回错误 ${payload.code}: ${payload.message || ''}`
+                    )
+                );
+            }
+
+            return;
+        }
+
+        if (message.type === 'actuator.joint.event') {
+            console.log('关节执行事件:', message.payload);
+            return;
+        }
+
+        if (message.type === 'robot.action.event') {
+            console.log('机器人动作事件:', message.payload);
+
+            const trace = message.trace;
+
+            if (trace && this._actionWaiters.has(trace)) {
+                const waiter = this._actionWaiters.get(trace);
+                this._actionWaiters.delete(trace);
+                clearTimeout(waiter.timer);
+
+                const payload = message.payload || {};
+
+                if (payload.status === 'succeeded') {
+                    waiter.resolve(payload);
+                } else {
+                    waiter.reject(
+                        new Error(
+                            `动作执行失败（${payload.action || ''}）: ${payload.message || payload.status || 'unknown'}`
+                        )
+                    );
+                }
+            }
+
+            return;
+        }
+        if (message.type === 'hardware.key.event') {
+            const payload = message.payload || {};
+        
+            if (payload.source === 'head') {
+                this.headKeyPressed = payload.pressed === true;
+                console.log('头部按键状态:', this.headKeyPressed, payload);
+            }
+        
+            return;
+        }
+
+        console.log('收到未匹配消息:', message);
+    }
+
+    /**
+     * 清理所有等待中的请求
+     */
+    rejectAllPending(error) {
+        for (const [trace, pending] of this.pendingRequests) {
+            clearTimeout(pending.timer);
+            pending.reject(error);
+        }
+
+        this.pendingRequests.clear();
+    }
+
+    // ==================== 心跳机制 ====================
+
+    startHeartbeat() {
+        this.stopHeartbeat();
+
+        this.heartbeatMissCount = 0;
+
+        this.heartbeatTimer = setInterval(() => {
+            if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+                return;
+            }
+
+            this.sendRequest('system.ping', {}, 10000)
+                .then(() => {
+                    this.heartbeatMissCount = 0;
+                })
+                .catch(error => {
+                    this.heartbeatMissCount += 1;
+
+                    console.warn(
+                        `心跳失败 (${this.heartbeatMissCount}/3):`,
+                        error.message
+                    );
+
+                    if (this.heartbeatMissCount >= 3) {
+                        console.error('连续 3 次心跳失败，判定连接不可用');
+
+                        this.stopHeartbeat();
+
+                        this.connected = false;
+                        this.connecting = false;
+
+                        this.rejectAllPending(
+                            new Error('心跳超时，连接不可用')
+                        );
+
+                        this.rejectAllActionWaiters(
+                            new Error('心跳超时，连接不可用')
+                        );
+
+                        if (this.ws) {
+                            try {
+                                this.ws.close(4000, 'Heartbeat timeout');
+                            } catch (e) {
+                                // ignore
+                            }
+                        }
+
+                        this.ws = null;
+
+                        this.lastAngles = null;
+
+                        this.updateModalStatus();
+                    }
+                });
+        }, 15000);
+    }
+
+    stopHeartbeat() {
+        if (this.heartbeatTimer) {
+            clearInterval(this.heartbeatTimer);
+            this.heartbeatTimer = null;
+        }
+
+        this.heartbeatMissCount = 0;
+    }
+
+    // ==================== 设备音量获取 ====================
+
+    async audioVolumeGet() {
+        try {
+            const result = await this.sendRequest(
+                'audio.volume.get',
+                {}
+            );
+
+            return result.volume;
+        } catch (error) {
+            console.error(error);
+            return `错误: ${error.message}`;
+        }
+    }
+
+    // ==================== 设备动作控制 ====================
+
+    /**
+     * 执行机器人动作并阻塞等待 robot.action.event
+     */
+    async executeRobotAction(action, parameters = {}, timeout = ACTION_EVENT_TIMEOUT) {
+        const { trace, payload: responsePayload } =
+            await this.sendActionExecuteRequest(action, parameters);
+
+        if (!responsePayload || responsePayload.accepted !== true) {
+            throw new Error(
+                `动作未被设备接受（${action}）: ${responsePayload && responsePayload.message || 'unknown'}`
+            );
+        }
+
+        const eventPayload = await this.waitForActionEvent(trace, timeout);
+
+        return eventPayload;
+    }
+
+    /**
+     * 发送机器人动作，不等待完成（非阻塞）
+     * 只校验 accepted=true 即返回
+     */
+    async sendRobotActionNoWait(action, parameters = {}) {
+        const { payload: responsePayload } =
+            await this.sendActionExecuteRequest(action, parameters);
+
+        if (!responsePayload || responsePayload.accepted !== true) {
+            throw new Error(
+                `动作未被设备接受（${action}）: ${responsePayload && responsePayload.message || 'unknown'}`
+            );
+        }
+
+        return true;
+    }
+
+    /**
+     * 站起动作
+     */
+    async actionStandUp() {
+        try {
+            await this.executeRobotAction('stand_up', {});
+            return '动作已完成';
+        } catch (error) {
+            return `错误: ${error.message}`;
+        }
+    }
+
+    /**
+     * 前进/后退
+     * @param {object} args
+     * @param {string} args.DIRECTION forward | backward
+     * @param {number} args.DISTANCE 米
+     * @param {boolean} block true=阻塞到动作完成，false=发送后立即返回
+     */
+    async actionMove(args, block) {
+        const direction = args.DIRECTION;
+        const distance = Number(args.DISTANCE);
+
+        if (direction !== 'forward' && direction !== 'backward') {
+            return `错误: 未知方向 ${direction}`;
+        }
+
+        if (!Number.isFinite(distance) || distance < 0.05 || distance > 0.5) {
+            return '距离必须在 0.05 至 0.5 米之间';
+        }
+
+        const action = direction === 'forward' ? 'go-forward' : 'go-backward';
+
+        try {
+            if (block) {
+                await this.executeRobotAction(action, { distance_m: distance });
+                return '动作已完成';
+            } else {
+                await this.sendRobotActionNoWait(action, { distance_m: distance });
+                return '动作已发送';
+            }
+        } catch (error) {
+            return `错误: ${error.message}`;
+        }
+    }
+
+    /**
+     * 左移/右移
+     */
+    async actionStrafe(args, block) {
+        const direction = args.DIRECTION;
+        const duration = Number(args.DURATION);
+
+        if (direction !== 'left' && direction !== 'right') {
+            return `错误: 未知方向 ${direction}`;
+        }
+
+        if (!Number.isFinite(duration) || duration < 100 || duration > 5000) {
+            return '持续时间必须在 100 至 5000 毫秒之间';
+        }
+
+        const action = direction === 'left' ? 'go-left' : 'go-right';
+
+        try {
+            if (block) {
+                await this.executeRobotAction(action, { duration_ms: duration });
+                return '动作已完成';
+            } else {
+                await this.sendRobotActionNoWait(action, { duration_ms: duration });
+                return '动作已发送';
+            }
+        } catch (error) {
+            return `错误: ${error.message}`;
+        }
+    }
+
+    /**
+     * 原地左转/右转
+     */
+    async actionSpin(args, block) {
+        const direction = args.DIRECTION;
+        const angle = Number(args.ANGLE);
+
+        if (direction !== 'left' && direction !== 'right') {
+            return `错误: 未知方向 ${direction}`;
+        }
+
+        if (!Number.isFinite(angle) || angle < 1 || angle > 180) {
+            return '角度必须在 1 至 180 度之间';
+        }
+
+        const action = direction === 'left' ? 'spin-left' : 'spin-right';
+
+        try {
+            if (block) {
+                await this.executeRobotAction(action, { angle_deg: angle });
+                return '动作已完成';
+            } else {
+                await this.sendRobotActionNoWait(action, { angle_deg: angle });
+                return '动作已发送';
+            }
+        } catch (error) {
+            return `错误: ${error.message}`;
+        }
+    }
+
+    /**
+     * 向前行进并左转/右转
+     */
+    async actionTurn(args, block) {
+        const direction = args.DIRECTION;
+        const duration = Number(args.DURATION);
+
+        if (direction !== 'left' && direction !== 'right') {
+            return `错误: 未知方向 ${direction}`;
+        }
+
+        if (!Number.isFinite(duration) || duration < 100 || duration > 5000) {
+            return '持续时间必须在 100 至 5000 毫秒之间';
+        }
+
+        const action = direction === 'left' ? 'turn-left' : 'turn-right';
+
+        try {
+            if (block) {
+                await this.executeRobotAction(action, { duration_ms: duration });
+                return '动作已完成';
+            } else {
+                await this.sendRobotActionNoWait(action, { duration_ms: duration });
+                return '动作已发送';
+            }
+        } catch (error) {
+            return `错误: ${error.message}`;
+        }
+    }
+
+    async actuatorStatus() {
+        try {
+            const result = await this.sendRequest(
+                'actuator.status.get',
+                {}
+            );
+
+            this.lastStatus = result.status;
+
+            return JSON.stringify(
+                result.status.map((value, index) => ({
+                    joint: JOINTS[index],
+                    code: value,
+                    status: JOINT_STATUS[value] || '未知状态'
+                }))
+            );
+        } catch (error) {
+            console.error(error);
+            return `错误: ${error.message}`;
+        }
+    }
+
+    /**
+     * 获取全部关节角度并保存到 this.lastAngles
+     */
+    async fetchAndSaveAngles() {
+        const result = await this.sendRequest(
+            'actuator.angle.get',
+            {}
+        );
+
+        if (!Array.isArray(result.angle) ||
+            result.angle.length !== JOINTS.length) {
+            throw new Error('设备返回的角度数据格式不正确');
+        }
+
+        this.lastAngles = result.angle;
+
+        return this.lastAngles;
+    }
+
+    async actuatorAngle() {
+        try {
+            const angles = await this.fetchAndSaveAngles();
+
+            return JSON.stringify(
+                angles.map((value, index) => ({
+                    joint: JOINTS[index],
+                    angle: value
+                }))
+            );
+        } catch (error) {
+            console.error(error);
+            return `错误: ${error.message}`;
+        }
+    }
+
+    async getJointStatus(args) {
+        const joint = args.JOINT;
+
+        try {
+            const result = await this.sendRequest(
+                'actuator.status.get',
+                {}
+            );
+
+            this.lastStatus = result.status;
+
+            const index = JOINTS.indexOf(joint);
+
+            if (index < 0 || index >= result.status.length) {
+                return '未知关节';
+            }
+
+            const value = result.status[index];
+
+            return JOINT_STATUS[value] || '未知状态';
+        } catch (error) {
+            return `错误: ${error.message}`;
+        }
+    }
+
+    /**
+     * 获取单个关节角度
+     */
+    async getJointAngle(args) {
+        const joint = args.JOINT;
+        const index = JOINTS.indexOf(joint);
+
+        if (index < 0) {
+            return '未知关节';
+        }
+
+        try {
+            const angles = await this.fetchAndSaveAngles();
+
+            return angles[index];
+        } catch (error) {
+            return `错误: ${error.message}`;
+        }
+    }
+
+    isHeadKeyPressed() {
+        return this.headKeyPressed;
+    }
+
+    /**
+     * 设置单个关节角度
+     */
+    setJointAngle(args) {
+        const token = this._abortToken;
+
+        const run = async () => {
+            if (this.isAborted(token)) {
+                return '已停止';
+            }
+
+            const joint = args.JOINT;
+            const angle = Number(args.ANGLE);
+
+            if (!Number.isFinite(angle)) {
+                return '错误: 角度必须是有效数字';
+            }
+
+            const index = JOINTS.indexOf(joint);
+
+            if (index < 0) {
+                return `错误: 未知关节 ${joint}`;
+            }
+
+            try {
+                const currentAngles = await this.fetchAndSaveAngles();
+
+                if (this.isAborted(token)) {
+                    return '已停止';
+                }
+
+                if (this.isLowerBodyJoint(joint)) {
+                    const current = currentAngles[index];
+
+                    if (!Number.isFinite(current)) {
+                        return `错误: 无法读取关节 ${joint} 的当前角度`;
+                    }
+
+                    if (Math.abs(angle - current) > MAX_LOWER_BODY_DELTA) {
+                        const message =
+                            `设置的角度与当前角度不能超过${MAX_LOWER_BODY_DELTA}度` +
+                            `（${joint} 当前 ${current}°，目标 ${angle}°）`;
+
+                        this.showToast(message);
+
+                        try {
+                            this.runtime.stopAll();
+                        } catch (e) {
+                            console.warn('runtime.stopAll 调用失败:', e);
+                        }
+
+                        return '已停止';
+                    }
+                }
+
+                const angles = currentAngles.slice();
+                angles[index] = angle;
+
+                for (const i of RESERVED_GRIPPER_INDEXES) {
+                    angles[i] = 0;
+                }
+
+                const result = await this.sendRequest(
+                    'actuator.angle.set',
+                    {
+                        angle: angles
+                    }
+                );
+
+                if (this.isAborted(token)) {
+                    return '已停止';
+                }
+
+                if (result.accepted !== true) {
+                    return '设备拒绝了指令';
+                }
+
+                await this.waitUntilJointReached(index, angle, 3, 200, 30000, token);
+
+                return '指令已接受';
+            } catch (error) {
+                if (this.isAborted(token)) {
+                    return '已停止';
+                }
+                return `错误: ${error.message}`;
+            }
+        };
+
+        const queued = this._angleSetQueue.then(run, run);
+        this._angleSetQueue = queued.catch(() => {});
+        return queued;
+    }
+
+    /**
+     * 轮询读取全部关节角度，直到目标关节的角度与目标值相差 ≤ tolerance 度
+     */
+    async waitUntilJointReached(
+        jointIndex,
+        targetAngle,
+        tolerance = 3,
+        pollInterval = 200,
+        maxWait = 30000,
+        token
+    ) {
+        const startTime = Date.now();
+
+        while (true) {
+            if (this.isAborted(token)) {
+                return;
+            }
+
+            if (Date.now() - startTime > maxWait) {
+                throw new Error(
+                    `等待关节到达目标角度超时（目标 ${targetAngle}°，容差 ±${tolerance}°）`
+                );
+            }
+
+            if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+                throw new Error('设备连接已断开');
+            }
+
+            try {
+                const angles = await this.fetchAndSaveAngles();
+
+                if (this.isAborted(token)) {
+                    return;
+                }
+
+                const current = angles[jointIndex];
+
+                if (Number.isFinite(current) &&
+                    Math.abs(current - targetAngle) <= tolerance) {
+                    return;
+                }
+            } catch (error) {
+                if (this.isAborted(token)) {
+                    return;
+                }
+                console.warn('轮询关节角度失败，将重试:', error.message);
+            }
+
+            await new Promise(resolve => setTimeout(resolve, pollInterval));
+        }
+    }
+
+    async emojiGet() {
+        try {
+            const result = await this.sendRequest(
+                'lcd.emoji.get',
+                {}
+            );
+
+            this.lastEmoji = result.index;
+
+            return result.index;
+        } catch (error) {
+            console.error(error);
+            return -1;
+        }
+    }
+
+    async emojiSet(args) {
+        const index = Number(args.INDEX);
+
+        if (!Number.isInteger(index) || index < 0 || index > 71) {
+            return '表情编号必须在 0-71 之间';
+        }
+
+        try {
+            const result = await this.sendRequest(
+                'lcd.emoji.set',
+                {
+                    index
+                }
+            );
+
+            return result.accepted === true
+                ? '表情设置指令已接受'
+                : '设备拒绝了表情设置';
+        } catch (error) {
+            return `错误: ${error.message}`;
+        }
+    }
+
+    getJointMenu() {
+        return JOINTS.map(joint => ({
+            text: formatMessage({
+                id: `zeroth.joint.${joint}`,
+                default: joint,
+                description: `zeroth.joint.${joint}`
+            }),
+            value: joint
+        }));
+    }
+
+    // ==================== 方向菜单 ====================
+
+    getMoveMenu() {
+        return [
+            {
+                text: formatMessage({
+                    id: 'zeroth.direction.forward',
+                    default: 'forward',
+                    description: 'zeroth.direction.forward'
+                }),
+                value: 'forward'
+            },
+            {
+                text: formatMessage({
+                    id: 'zeroth.direction.backward',
+                    default: 'backward',
+                    description: 'zeroth.direction.backward'
+                }),
+                value: 'backward'
+            }
+        ];
+    }
+
+    getStrafeMenu() {
+        return [
+            {
+                text: formatMessage({
+                    id: 'zeroth.direction.left',
+                    default: 'left',
+                    description: 'zeroth.direction.left'
+                }),
+                value: 'left'
+            },
+            {
+                text: formatMessage({
+                    id: 'zeroth.direction.right',
+                    default: 'right',
+                    description: 'zeroth.direction.right'
+                }),
+                value: 'right'
+            }
+        ];
+    }
+
+    getSpinMenu() {
+        return [
+            {
+                text: formatMessage({
+                    id: 'zeroth.direction.spinLeft',
+                    default: 'turn left in place',
+                    description: 'zeroth.direction.spinLeft'
+                }),
+                value: 'left'
+            },
+            {
+                text: formatMessage({
+                    id: 'zeroth.direction.spinRight',
+                    default: 'turn right in place',
+                    description: 'zeroth.direction.spinRight'
+                }),
+                value: 'right'
+            }
+        ];
+    }
+
+    getTurnMenu() {
+        return [
+            {
+                text: formatMessage({
+                    id: 'zeroth.direction.turnLeft',
+                    default: 'walk forward and turn left',
+                    description: 'zeroth.direction.turnLeft'
+                }),
+                value: 'left'
+            },
+            {
+                text: formatMessage({
+                    id: 'zeroth.direction.turnRight',
+                    default: 'walk forward and turn right',
+                    description: 'zeroth.direction.turnRight'
+                }),
+                value: 'right'
+            }
+        ];
     }
 
     getInfo() {
@@ -64,3475 +1672,405 @@ class Zeroth {
 
             name: formatMessage({
                 id: 'zeroth.name',
-                default: '乐享机器人',
+                default: 'Zeroth Robot',
                 description: 'zeroth.name'
             }),
 
             color1: '#9400d3',
+            color2: '#8000b8',
+            color3: '#7000a0',
 
             blocks: [
-                /*
-                 * 配置按钮
-                 */
                 {
-                    func: 'config',
+                    func: 'connect',
                     blockType: BlockType.BUTTON,
                     text: formatMessage({
-                        id: 'zeroth.config',
-                        default: '配置',
-                        description: 'zeroth.config'
+                        id: 'zeroth.block.connect',
+                        default: 'Connect Device',
+                        description: 'zeroth.block.connect'
                     })
                 },
 
-                /*
-                 * 设备绑定按钮
-                 */
                 {
-                    func: 'deviceBinding',
-                    blockType: BlockType.BUTTON,
+                    blockType: BlockType.LABEL,
                     text: formatMessage({
-                        id: 'zeroth.deviceBinding',
-                        default: '设备绑定',
-                        description: 'zeroth.deviceBinding'
-                    })
+                        id: 'zeroth.label.actuator',
+                        default: 'Actuator',
+                        description: 'zeroth.label.actuator'
+                    }),
                 },
 
-                /*
-                 * 前进
-                 */
                 {
-                    opcode: 'moveForward',
+                    opcode: 'setJointAngle',
                     blockType: BlockType.COMMAND,
                     text: formatMessage({
-                        id: 'zeroth.moveForward',
-                        default: '[PLACE]以线速度 [SPEED] 前进 [TIME] 毫秒',
-                        description: 'zeroth.moveForward'
+                        id: 'zeroth.block.setJointAngle',
+                        default: 'Set [JOINT] angle to [ANGLE] degrees',
+                        description: 'zeroth.block.setJointAngle'
                     }),
+                    blockIconURI: blockico,
                     arguments: {
-                        PLACE: {
+                        JOINT: {
                             type: ArgumentType.STRING,
-                            menu: 'PLACE_MENU'
+                            menu: 'JOINT_MENU',
+                            defaultValue: 'left_shoulder_pitch'
                         },
-                        SPEED: {
+                        ANGLE: {
                             type: ArgumentType.NUMBER,
-                            defaultValue: 0.2
-                        },
+                            defaultValue: 0
+                        }
+                    }
+                },
+                {
+                    opcode: 'emojiSet',
+                    blockType: BlockType.COMMAND,
+                    text: formatMessage({
+                        id: 'zeroth.block.emojiSet',
+                        default: 'Set emoji number [INDEX]',
+                        description: 'zeroth.block.emojiSet'
+                    }),
+                    blockIconURI: blockico,
+                    arguments: {
+                        INDEX: {
+                            type: ArgumentType.NUMBER,
+                            defaultValue: 1
+                        }
+                    }
+                },
+                {
+                    opcode: 'actionStandUp',
+                    blockType: BlockType.COMMAND,
+                    blockIconURI: blockico,
+                    text: formatMessage({
+                        id: 'zeroth.block.actionStandUp',
+                        default: 'Stand Up',
+                        description: 'zeroth.block.actionStandUp'
+                    })
+                },
 
-                        TIME: {
+                // ===== 前进/后退：阻塞版 =====
+                {
+                    opcode: 'actionMoveBlocking',
+                    blockType: BlockType.COMMAND,
+                    text: formatMessage({
+                        id: 'zeroth.block.actionMoveBlocking',
+                        default: '[DIRECTION] [DISTANCE] meters until finished',
+                        description: 'zeroth.block.actionMoveBlocking'
+                    }),
+                    blockIconURI: blockico,
+                    arguments: {
+                        DIRECTION: {
+                            type: ArgumentType.STRING,
+                            menu: 'MOVE_MENU',
+                            defaultValue: 'forward'
+                        },
+                        DISTANCE: {
                             type: ArgumentType.NUMBER,
-                            defaultValue: 2000
+                            defaultValue: 0.3
+                        }
+                    }
+                },
+                // ===== 前进/后退：非阻塞版 =====
+                {
+                    opcode: 'actionMoveNoWait',
+                    blockType: BlockType.COMMAND,
+                    text: formatMessage({
+                        id: 'zeroth.block.actionMoveNoWait',
+                        default: '[DIRECTION] [DISTANCE] meters',
+                        description: 'zeroth.block.actionMoveNoWait'
+                    }),
+                    blockIconURI: blockico,
+                    arguments: {
+                        DIRECTION: {
+                            type: ArgumentType.STRING,
+                            menu: 'MOVE_MENU',
+                            defaultValue: 'forward'
+                        },
+                        DISTANCE: {
+                            type: ArgumentType.NUMBER,
+                            defaultValue: 0.3
                         }
                     }
                 },
 
-                /*
-                 * 后退
-                 */
+                // ===== 左移/右移：阻塞版 =====
                 {
-                    opcode: 'moveBackward',
+                    opcode: 'actionStrafeBlocking',
                     blockType: BlockType.COMMAND,
                     text: formatMessage({
-                        id: 'zeroth.moveBackward',
-                        default: '[PLACE]以线速度 [SPEED] 后退 [TIME] 毫秒',
-                        description: 'zeroth.moveBackward'
+                        id: 'zeroth.block.actionStrafeBlocking',
+                        default: '[DIRECTION] [DURATION] ms until finished',
+                        description: 'zeroth.block.actionStrafeBlocking'
                     }),
+                    blockIconURI: blockico,
                     arguments: {
-                        PLACE: {
+                        DIRECTION: {
                             type: ArgumentType.STRING,
-                            menu: 'PLACE_MENU'
+                            menu: 'STRAFE_MENU',
+                            defaultValue: 'left'
                         },
-                        SPEED: {
+                        DURATION: {
                             type: ArgumentType.NUMBER,
-                            defaultValue: 0.2
-                        },
-
-                        TIME: {
-                            type: ArgumentType.NUMBER,
-                            defaultValue: 2000
+                            defaultValue: 1000
                         }
                     }
                 },
-
-                /*
-                 * 左转
-                 */
+                // ===== 左移/右移：非阻塞版 =====
                 {
-                    opcode: 'turnLeft',
+                    opcode: 'actionStrafeNoWait',
                     blockType: BlockType.COMMAND,
                     text: formatMessage({
-                        id: 'zeroth.turnLeft',
-                        default: '[PLACE]以角速度 [SPEED] 左转 [TIME] 毫秒',
-                        description: 'zeroth.turnLeft'
+                        id: 'zeroth.block.actionStrafeNoWait',
+                        default: '[DIRECTION] [DURATION] ms',
+                        description: 'zeroth.block.actionStrafeNoWait'
                     }),
+                    blockIconURI: blockico,
                     arguments: {
-                        PLACE: {
+                        DIRECTION: {
                             type: ArgumentType.STRING,
-                            menu: 'PLACE_MENU'
+                            menu: 'STRAFE_MENU',
+                            defaultValue: 'left'
                         },
-                        SPEED: {
-                            type: ArgumentType.NUMBER,
-                            defaultValue: 0.5
-                        },
-
-                        TIME: {
+                        DURATION: {
                             type: ArgumentType.NUMBER,
                             defaultValue: 1000
                         }
                     }
                 },
 
-                /*
-                 * 右转
-                 */
+                // ===== 原地左转/右转：阻塞版 =====
                 {
-                    opcode: 'turnRight',
+                    opcode: 'actionSpinBlocking',
                     blockType: BlockType.COMMAND,
                     text: formatMessage({
-                        id: 'zeroth.turnRight',
-                        default: '[PLACE]以角速度 [SPEED] 右转 [TIME] 毫秒',
-                        description: 'zeroth.turnRight'
+                        id: 'zeroth.block.actionSpinBlocking',
+                        default: '[DIRECTION] [ANGLE] degrees until finished',
+                        description: 'zeroth.block.actionSpinBlocking'
                     }),
+                    blockIconURI: blockico,
                     arguments: {
-                        PLACE: {
+                        DIRECTION: {
                             type: ArgumentType.STRING,
-                            menu: 'PLACE_MENU'
+                            menu: 'SPIN_MENU',
+                            defaultValue: 'left'
                         },
-                        SPEED: {
+                        ANGLE: {
                             type: ArgumentType.NUMBER,
-                            defaultValue: 0.5
+                            defaultValue: 90
+                        }
+                    }
+                },
+                // ===== 原地左转/右转：非阻塞版 =====
+                {
+                    opcode: 'actionSpinNoWait',
+                    blockType: BlockType.COMMAND,
+                    text: formatMessage({
+                        id: 'zeroth.block.actionSpinNoWait',
+                        default: '[DIRECTION] [ANGLE] degrees',
+                        description: 'zeroth.block.actionSpinNoWait'
+                    }),
+                    blockIconURI: blockico,
+                    arguments: {
+                        DIRECTION: {
+                            type: ArgumentType.STRING,
+                            menu: 'SPIN_MENU',
+                            defaultValue: 'left'
                         },
+                        ANGLE: {
+                            type: ArgumentType.NUMBER,
+                            defaultValue: 90
+                        }
+                    }
+                },
 
-                        TIME: {
+                // ===== 向前行进并左转/右转：阻塞版 =====
+                {
+                    opcode: 'actionTurnBlocking',
+                    blockType: BlockType.COMMAND,
+                    text: formatMessage({
+                        id: 'zeroth.block.actionTurnBlocking',
+                        default: '[DIRECTION] [DURATION] ms until finished',
+                        description: 'zeroth.block.actionTurnBlocking'
+                    }),
+                    blockIconURI: blockico,
+                    arguments: {
+                        DIRECTION: {
+                            type: ArgumentType.STRING,
+                            menu: 'TURN_MENU',
+                            defaultValue: 'left'
+                        },
+                        DURATION: {
+                            type: ArgumentType.NUMBER,
+                            defaultValue: 1000
+                        }
+                    }
+                },
+                // ===== 向前行进并左转/右转：非阻塞版 =====
+                {
+                    opcode: 'actionTurnNoWait',
+                    blockType: BlockType.COMMAND,
+                    text: formatMessage({
+                        id: 'zeroth.block.actionTurnNoWait',
+                        default: '[DIRECTION] [DURATION] ms',
+                        description: 'zeroth.block.actionTurnNoWait'
+                    }),
+                    blockIconURI: blockico,
+                    arguments: {
+                        DIRECTION: {
+                            type: ArgumentType.STRING,
+                            menu: 'TURN_MENU',
+                            defaultValue: 'left'
+                        },
+                        DURATION: {
                             type: ArgumentType.NUMBER,
                             defaultValue: 1000
                         }
                     }
                 },
 
-                /*
-                 * 停止
-                 */
                 {
-                    opcode: 'stop',
-                    blockType: BlockType.COMMAND,
+                    blockType: BlockType.LABEL,
                     text: formatMessage({
-                        id: 'zeroth.stop',
-                        default: '停止',
-                        description: 'zeroth.stop'
+                        id: 'zeroth.label.sensor',
+                        default: 'Sensor',
+                        description: 'zeroth.label.sensor'
                     }),
-                    arguments: {}
-                },
-
-                /*
-                 * 急停
-                 */
-                {
-                    opcode: 'emergencyStop',
-                    blockType: BlockType.COMMAND,
-                    text: formatMessage({
-                        id: 'zeroth.emergencyStop',
-                        default: '紧急停止',
-                        description: 'zeroth.emergencyStop'
-                    }),
-                    arguments: {}
                 },
 
                 {
-                    opcode: 'chargeStart',
-                    blockType: BlockType.COMMAND,
-                    text: formatMessage({
-                        id: 'zeroth.chargeStart',
-                        default: '开始回充',
-                        description: 'zeroth.chargeStart'
-                    }),
-                    arguments: {}
-                },
-
-                {
-                    opcode: 'chargeStop',
-                    blockType: BlockType.COMMAND,
-                    text: formatMessage({
-                        id: 'zeroth.chargeStop',
-                        default: '停止回充',
-                        description: 'zeroth.chargeStop'
-                    }),
-                    arguments: {}
-                },
-                {
-                    opcode: 'chargeCancel',
-                    blockType: BlockType.COMMAND,
-                    text: formatMessage({
-                        id: 'zeroth.chargeCancel',
-                        default: '取消回充',
-                        description: 'zeroth.chargeCancel'
-                    }),
-                    arguments: {}
-                },
-                {
-                    opcode: 'chargeState',
+                    opcode: 'getJointStatus',
                     blockType: BlockType.REPORTER,
                     text: formatMessage({
-                        id: 'zeroth.chargeState',
-                        default: '获取回充状态',
-                        description: 'zeroth.chargeState'
+                        id: 'zeroth.block.getJointStatus',
+                        default: 'Get status of [JOINT]',
+                        description: 'zeroth.block.getJointStatus'
                     }),
-                    arguments: {},
+                    blockIconURI: blockico,
+                    arguments: {
+                        JOINT: {
+                            type: ArgumentType.STRING,
+                            menu: 'JOINT_MENU',
+                            defaultValue: 'left_shoulder_pitch'
+                        }
+                    }
+                },
+
+                {
+                    opcode: 'getJointAngle',
+                    blockType: BlockType.REPORTER,
+                    text: formatMessage({
+                        id: 'zeroth.block.getJointAngle',
+                        default: 'Get angle of [JOINT]',
+                        description: 'zeroth.block.getJointAngle'
+                    }),
+                    blockIconURI: blockico,
+                    arguments: {
+                        JOINT: {
+                            type: ArgumentType.STRING,
+                            menu: 'JOINT_MENU',
+                            defaultValue: 'left_shoulder_pitch'
+                        }
+                    }
+                },
+
+                {
+                    opcode: 'emojiGet',
+                    blockType: BlockType.REPORTER,
+                    text: formatMessage({
+                        id: 'zeroth.block.emojiGet',
+                        default: 'Get current emoji number',
+                        description: 'zeroth.block.emojiGet'
+                    }),
+                    blockIconURI: blockico,
                     disableMonitor: true
                 },
 
                 {
-                    opcode: 'chargeLeave',
-                    blockType: BlockType.COMMAND,
-                    text: formatMessage({
-                        id: 'zeroth.chargeLeave',
-                        default: '开始出桩',
-                        description: 'zeroth.chargeLeave'
-                    }),
-                    arguments: {},
-                    // disableMonitor: true
-                },
-                {
-                    opcode: 'chargeLeaveState',
+                    opcode: 'audioVolumeGet',
                     blockType: BlockType.REPORTER,
                     text: formatMessage({
-                        id: 'zeroth.chargeLeaveState',
-                        default: '离桩状态',
-                        description: 'zeroth.chargeLeaveState'
+                        id: 'zeroth.block.audioVolumeGet',
+                        default: 'Get device volume',
+                        description: 'zeroth.block.audioVolumeGet'
                     }),
-                    arguments: {},
+                    blockIconURI: blockico,
                     disableMonitor: true
                 },
-                {
-                    opcode: 'action',
-                    blockType: BlockType.COMMAND,
-                    text: formatMessage({
-                        id: 'zeroth.action',
-                        default: '执行 [ACTION] 动作',
-                        description: 'zeroth.action'
-                    }),
-                    arguments: {
-                        ACTION:{
-                            type: ArgumentType.STRING,
-                            menu: 'ACTION_MENU'
-                        }
-                        
-                    },
-                },
 
                 {
-                    opcode: 'actionModel',
-                    blockType: BlockType.COMMAND,
+                    opcode: 'isHeadKeyPressed',
+                    blockType: BlockType.BOOLEAN,
+                    blockIconURI: blockico,
                     text: formatMessage({
-                        id: 'zeroth.actionModel',
-                        default: '执行 [MODEL] 动作',
-                        description: 'zeroth.actionModel'
+                        id: 'zeroth.block.isHeadKeyPressed',
+                        default: 'Head button pressed?',
+                        description: 'zeroth.block.isHeadKeyPressed'
                     }),
-                    arguments: {
-                        MODEL:{
-                            type: ArgumentType.STRING,
-                            menu: 'MODEL_MENU'
-                        }
-                        
-                    },
+                    disableMonitor: true
                 },
-
-                {
-                    opcode: 'emoj',
-                    blockType: BlockType.COMMAND,
-                    text: formatMessage({
-                        id: 'zeroth.emoj',
-                        default: '设置表情 [EMO]',
-                        description: 'zeroth.emoj'
-                    }),
-                    arguments: {
-                        EMO:{
-                            type: ArgumentType.NUMBER,
-                        }
-                        
-                    },
-                },
-                // {
-                //     opcode: 'headContral',
-                //     blockType: BlockType.COMMAND,
-                //     text: formatMessage({
-                //         id: 'zeroth.headContral',
-                //         default: '设置头部[MODEL]',
-                //         description: 'zeroth.headContral'
-                //     }),
-                //     arguments: {
-                //         MODEL:{
-                //             type: ArgumentType.STRING,
-                //             menu: 'MODEL_MENU'
-                //         }
-                        
-                //     },
-                // },
-
             ],
 
             menus: {
-                ACTION_MENU: {
+                JOINT_MENU: {
                     acceptReporters: false,
-                    items: [
-                        {
-                            text: formatMessage({
-                                id: 'zeroth.ACTION_MENU.mini_salute',
-                                default: '敬礼',
-                                description: 'zeroth.ACTION_MENU.mini_salute'
-                            }),
-                            value:'mini_salute'
-                        },
-                        {
-                            text: formatMessage({
-                                id: 'zeroth.ACTION_MENU.mini_smirk',
-                                default: '偷笑',
-                                description: 'zeroth.ACTION_MENU.mini_smirk'
-                            }),
-                            value:'mini_smirk'
-                        },
-                        {
-                            text: formatMessage({
-                                id: 'zeroth.ACTION_MENU.mini_scratch_head',
-                                default: '挠头',
-                                description: 'zeroth.ACTION_MENU.mini_scratch_head'
-                            }),
-                            value:'mini_scratch_head'
-                        },
-                        {
-                            text: formatMessage({
-                                id: 'zeroth.ACTION_MENU.mini_cheer',
-                                default: '欢呼',
-                                description: 'zeroth.ACTION_MENU.mini_cheer'
-                            }),
-                            value:'mini_cheer'
-                        },
-                        {
-                            text: formatMessage({
-                                id: 'zeroth.ACTION_MENU.mini_happy',
-                                default: '开心',
-                                description: 'zeroth.ACTION_MENU.mini_happy'
-                            }),
-                            value:'mini_happy'
-                        },
-                        {
-                            text: formatMessage({
-                                id: 'zeroth.ACTION_MENU.mini_hands_on_hips',
-                                default: '叉腰',
-                                description: 'zeroth.ACTION_MENU.mini_hands_on_hips'
-                            }),
-                            value:'mini_hands_on_hips'
-                        },
-                        {
-                            text: formatMessage({
-                                id: 'zeroth.ACTION_MENU.mini_squat',
-                                default: '下蹲',
-                                description: 'zeroth.ACTION_MENU.mini_squat'
-                            }),
-                            value:'mini_squat'
-                        },
-                      
-                        {
-                            text: formatMessage({
-                                id: 'zeroth.ACTION_MENU.mini_sway',
-                                default: '摇摆',
-                                description: 'zeroth.ACTION_MENU.mini_sway'
-                            }),
-                            value:'mini_sway'
-                        },
-                        {
-                            text: formatMessage({
-                                id: 'zeroth.ACTION_MENU.mini_nod',
-                                default: '点头',
-                                description: 'zeroth.ACTION_MENU.mini_nod'
-                            }),
-                            value:'mini_nod'
-                        },
-                        {
-                            text: formatMessage({
-                                id: 'zeroth.ACTION_MENU.mini_shake_head',
-                                default: '摇头',
-                                description: 'zeroth.ACTION_MENU.mini_shake_head'
-                            }),
-                            value:'mini_shake_head'
-                        },
-                        {
-                            text: formatMessage({
-                                id: 'zeroth.ACTION_MENU.mini_handshake',
-                                default: '握手',
-                                description: 'zeroth.ACTION_MENU.mini_handshake'
-                            }),
-                            value:'mini_handshake'
-                        },
-                        {
-                            text: formatMessage({
-                                id: 'zeroth.ACTION_MENU.mini_turn_left',
-                                default: '左转',
-                                description: 'zeroth.ACTION_MENU.mini_turn_left'
-                            }),
-                            value:'mini_turn_left'
-                        },
-                        {
-                            text: formatMessage({
-                                id: 'zeroth.ACTION_MENU.mini_turn_right',
-                                default: '右转',
-                                description: 'zeroth.ACTION_MENU.mini_turn_right'
-                            }),
-                            value:'mini_turn_right'
-                        },
-                    ]
+                    items: 'getJointMenu'
                 },
-                MODEL_MENU: {
+                MOVE_MENU: {
                     acceptReporters: false,
-                    items: [
-                        {
-                            text: formatMessage({
-                                id: 'zeroth.MODEL_MENU.stand_up',
-                                default: '站立',
-                                description: 'zeroth.MODEL_MENU.stand_up'
-                            }),
-                            value:'stand_up'
-                        },
-                        {
-                            text: formatMessage({
-                                id: 'zeroth.MODEL_MENU.lock_foot',
-                                default: '锁脚',
-                                description: 'zeroth.MODEL_MENU.lock_foot'
-                            }),
-                            value:'lock_foot'
-                        },
-                        {
-                            text: formatMessage({
-                                id: 'zeroth.MODEL_MENU.split_foot',
-                                default: '分脚',
-                                description: 'zeroth.MODEL_MENU.split_foot'
-                            }),
-                            value:'split_foot'
-                        },
-                        {
-                            text: formatMessage({
-                                id: 'zeroth.MODEL_MENU.vision_boarding',
-                                default: '视觉上车',
-                                description: 'zeroth.MODEL_MENU.vision_boarding'
-                            }),
-                            value:'vision_boarding'
-                        },
-                        {
-                            text: formatMessage({
-                                id: 'zeroth.MODEL_MENU.get_off',
-                                default: '下车',
-                                description: 'zeroth.MODEL_MENU.get_off'
-                            }),
-                            value:'get_off'
-                        },
-                    ]
+                    items: 'getMoveMenu'
                 },
-                PLACE_MENU: {
+                STRAFE_MENU: {
                     acceptReporters: false,
-                    items: [
-                        {
-                            text: formatMessage({
-                                id: 'zeroth.PLACE_MENU.on_foot',
-                                default: '双脚',
-                                description: 'zeroth.PLACE_MENU.on_foot'
-                            }),
-                            value:'on_foot'
-                        },
-                        {
-                            text: formatMessage({
-                                id: 'zeroth.PLACE_MENU.on_car',
-                                default: '车上',
-                                description: 'zeroth.PLACE_MENU.on_car'
-                            }),
-                            value:'on_car'
-                        }
-                    ]
+                    items: 'getStrafeMenu'
                 },
+                SPIN_MENU: {
+                    acceptReporters: false,
+                    items: 'getSpinMenu'
+                },
+                TURN_MENU: {
+                    acceptReporters: false,
+                    items: 'getTurnMenu'
+                }
             }
         };
     }
 
-    /*
-     * =========================================================
-     * 配置相关
-     * =========================================================
-     */
+    // ==================== 积木回调（阻塞/非阻塞包装） ====================
 
-    loadConfig() {
-        try {
-            const value = localStorage.getItem(
-                'zeroth-joyin-config'
-            );
-
-            if (!value) {
-                return;
-            }
-
-            const config = JSON.parse(value);
-
-            this.configData.accessKey =
-                config.accessKey || '';
-
-            this.configData.secret =
-                config.secret || '';
-
-            this.configData.deviceSN =
-                config.deviceSN || '';
-
-            this.configData.deviceTypeId =
-                config.deviceTypeId || '2';
-        } catch (error) {
-            console.error(
-                '[Zeroth] load config failed:',
-                error
-            );
-        }
+    actionMoveBlocking(args) {
+        return this.actionMove(args, true);
     }
 
-    saveConfig() {
-        try {
-            localStorage.setItem(
-                'zeroth-joyin-config',
-                JSON.stringify(this.configData)
-            );
-        } catch (error) {
-            console.error(
-                '[Zeroth] save config failed:',
-                error
-            );
-        }
+    actionMoveNoWait(args) {
+        return this.actionMove(args, false);
     }
 
-    /*
-     * =========================================================
-     * Config 弹窗
-     * =========================================================
-     */
-
-    config() {
-        this.createConfigModal();
+    actionStrafeBlocking(args) {
+        return this.actionStrafe(args, true);
     }
 
-    createConfigModal() {
-        const oldModal =
-            document.getElementById(
-                'zeroth-config-modal'
-            );
-
-        if (oldModal) {
-            oldModal.remove();
-        }
-
-        const modal =
-            document.createElement('div');
-
-        modal.id =
-            'zeroth-config-modal';
-
-        modal.innerHTML = `
-            <div class="zeroth-config-overlay">
-                <div class="zeroth-config-panel">
-
-                    <div class="zeroth-config-header">
-                        <div class="zeroth-config-title">
-                            乐享机器人配置
-                        </div>
-
-                        <button
-                            type="button"
-                            class="zeroth-config-close"
-                            id="zeroth-config-close"
-                        >
-                            ×
-                        </button>
-                    </div>
-
-                    <div class="zeroth-config-description">
-                        配置乐享开放平台信息后，即可使用积木控制机器人。
-                    </div>
-
-                    <div class="zeroth-config-form">
-
-                        <div class="zeroth-config-field">
-                            <label>
-                                Access Key
-                            </label>
-
-                            <input
-                                id="zeroth-access-key"
-                                type="text"
-                                autocomplete="off"
-                                placeholder="请输入 Access Key"
-                            />
-                        </div>
-
-                        <div class="zeroth-config-field">
-                            <label>
-                                Secret
-                            </label>
-
-                            <div class="zeroth-secret-wrapper">
-
-                                <input
-                                    id="zeroth-secret"
-                                    type="password"
-                                    autocomplete="off"
-                                    placeholder="请输入 Secret"
-                                />
-
-                                <button
-                                    type="button"
-                                    id="zeroth-secret-toggle"
-                                    class="zeroth-secret-toggle"
-                                >
-                                    显示
-                                </button>
-
-                            </div>
-                        </div>
-
-                        <div class="zeroth-config-field">
-                            <label>
-                                Device-SN
-                            </label>
-
-                            <input
-                                id="zeroth-device-sn"
-                                type="text"
-                                autocomplete="off"
-                                placeholder="请输入机器人 Device-SN"
-                            />
-                        </div>
-
-                        <div class="zeroth-config-field">
-                            <label>
-                                Device-Type-Id
-                            </label>
-
-                            <select
-                                id="zeroth-device-type-id"
-                            >
-                                <option value="2">
-                                    M-1（类型 2）
-                                </option>
-
-                                <option value="3">
-                                    W-1（类型 3）
-                                </option>
-                            </select>
-                        </div>
-
-                    </div>
-
-                    <div class="zeroth-config-tip">
-
-                        <span class="zeroth-config-tip-icon">
-                            i
-                        </span>
-
-                        <span>
-                            Secret 仅用于生成 API 请求签名。
-                        </span>
-
-                    </div>
-
-                    <div class="zeroth-config-footer">
-
-                        <button
-                            type="button"
-                            id="zeroth-config-cancel"
-                            class="zeroth-config-button zeroth-config-cancel"
-                        >
-                            取消
-                        </button>
-
-                        <button
-                            type="button"
-                            id="zeroth-config-save"
-                            class="zeroth-config-button zeroth-config-save"
-                        >
-                            保存配置
-                        </button>
-
-                    </div>
-
-                </div>
-            </div>
-        `;
-
-        document.body.appendChild(modal);
-
-        const accessKeyInput =
-            document.getElementById(
-                'zeroth-access-key'
-            );
-
-        const secretInput =
-            document.getElementById(
-                'zeroth-secret'
-            );
-
-        const deviceSNInput =
-            document.getElementById(
-                'zeroth-device-sn'
-            );
-
-        const deviceTypeInput =
-            document.getElementById(
-                'zeroth-device-type-id'
-            );
-
-        accessKeyInput.value =
-            this.configData.accessKey || '';
-
-        secretInput.value =
-            this.configData.secret || '';
-
-        deviceSNInput.value =
-            this.configData.deviceSN || '';
-
-        deviceTypeInput.value =
-            this.configData.deviceTypeId || '2';
-
-        document
-            .getElementById('zeroth-config-close')
-            .addEventListener('click', () => {
-                this.closeConfigModal();
-            });
-
-        document
-            .getElementById('zeroth-config-cancel')
-            .addEventListener('click', () => {
-                this.closeConfigModal();
-            });
-
-        document
-            .getElementById('zeroth-config-save')
-            .addEventListener('click', () => {
-                this.saveConfigFromModal();
-            });
-
-        document
-            .getElementById('zeroth-secret-toggle')
-            .addEventListener('click', () => {
-                const button =
-                    document.getElementById(
-                        'zeroth-secret-toggle'
-                    );
-
-                const input =
-                    document.getElementById(
-                        'zeroth-secret'
-                    );
-
-                if (input.type === 'password') {
-                    input.type = 'text';
-                    button.textContent = '隐藏';
-                } else {
-                    input.type = 'password';
-                    button.textContent = '显示';
-                }
-            });
-
-        const overlay =
-            modal.querySelector(
-                '.zeroth-config-overlay'
-            );
-
-        overlay.addEventListener(
-            'click',
-            event => {
-                if (event.target === overlay) {
-                    this.closeConfigModal();
-                }
-            }
-        );
-
-        modal.addEventListener(
-            'keydown',
-            event => {
-                if (event.key === 'Enter') {
-                    this.saveConfigFromModal();
-                }
-
-                if (event.key === 'Escape') {
-                    this.closeConfigModal();
-                }
-            }
-        );
-
-        setTimeout(() => {
-            accessKeyInput.focus();
-        }, 50);
+    actionStrafeNoWait(args) {
+        return this.actionStrafe(args, false);
     }
 
-    saveConfigFromModal() {
-        const accessKeyInput =
-            document.getElementById(
-                'zeroth-access-key'
-            );
-
-        const secretInput =
-            document.getElementById(
-                'zeroth-secret'
-            );
-
-        const deviceSNInput =
-            document.getElementById(
-                'zeroth-device-sn'
-            );
-
-        const deviceTypeInput =
-            document.getElementById(
-                'zeroth-device-type-id'
-            );
-
-        if (
-            !accessKeyInput ||
-            !secretInput ||
-            !deviceSNInput ||
-            !deviceTypeInput
-        ) {
-            return;
-        }
-
-        const accessKey =
-            accessKeyInput.value.trim();
-
-        const secret =
-            secretInput.value.trim();
-
-        const deviceSN =
-            deviceSNInput.value.trim();
-
-        const deviceTypeId =
-            deviceTypeInput.value;
-
-        if (!accessKey) {
-            this.showConfigError(
-                accessKeyInput,
-                '请输入 Access Key'
-            );
-
-            return;
-        }
-
-        if (!secret) {
-            this.showConfigError(
-                secretInput,
-                '请输入 Secret'
-            );
-
-            return;
-        }
-
-        if (!deviceSN) {
-            this.showConfigError(
-                deviceSNInput,
-                '请输入 Device-SN'
-            );
-
-            return;
-        }
-
-        if (
-            deviceTypeId !== '2' &&
-            deviceTypeId !== '3'
-        ) {
-            this.showConfigError(
-                deviceTypeInput,
-                'Device-Type-Id 无效'
-            );
-
-            return;
-        }
-
-        this.configData.accessKey =
-            accessKey;
-
-        this.configData.secret =
-            secret;
-
-        this.configData.deviceSN =
-            deviceSN;
-
-        this.configData.deviceTypeId =
-            deviceTypeId;
-
-        this.saveConfig();
-
-        this.closeConfigModal();
-
-        this.showConfigToast(
-            '配置保存成功'
-        );
+    actionSpinBlocking(args) {
+        return this.actionSpin(args, true);
     }
 
-    showConfigError(input, message) {
-        if (!input) {
-            return;
-        }
-
-        input.classList.add(
-            'zeroth-config-input-error'
-        );
-
-        input.focus();
-
-        let errorElement =
-            input.parentElement.querySelector(
-                '.zeroth-config-error'
-            );
-
-        if (!errorElement) {
-            errorElement =
-                document.createElement('div');
-
-            errorElement.className =
-                'zeroth-config-error';
-
-            input.parentElement.appendChild(
-                errorElement
-            );
-        }
-
-        errorElement.textContent =
-            message;
-
-        const clearError = () => {
-            input.classList.remove(
-                'zeroth-config-input-error'
-            );
-
-            if (errorElement) {
-                errorElement.remove();
-            }
-
-            input.removeEventListener(
-                'input',
-                clearError
-            );
-        };
-
-        input.addEventListener(
-            'input',
-            clearError
-        );
+    actionSpinNoWait(args) {
+        return this.actionSpin(args, false);
     }
 
-    closeConfigModal() {
-        const modal =
-            document.getElementById(
-                'zeroth-config-modal'
-            );
-
-        if (!modal) {
-            return;
-        }
-
-        modal.remove();
+    actionTurnBlocking(args) {
+        return this.actionTurn(args, true);
     }
 
-    showConfigToast(message) {
-        const oldToast =
-            document.getElementById(
-                'zeroth-config-toast'
-            );
-
-        if (oldToast) {
-            oldToast.remove();
-        }
-
-        const toast =
-            document.createElement('div');
-
-        toast.id =
-            'zeroth-config-toast';
-
-        toast.className =
-            'zeroth-config-toast';
-
-        toast.textContent =
-            message;
-
-        document.body.appendChild(toast);
-
-        setTimeout(() => {
-            toast.classList.add(
-                'zeroth-config-toast-show'
-            );
-        }, 10);
-
-        setTimeout(() => {
-            toast.classList.remove(
-                'zeroth-config-toast-show'
-            );
-
-            setTimeout(() => {
-                toast.remove();
-            }, 250);
-        }, 1800);
+    actionTurnNoWait(args) {
+        return this.actionTurn(args, false);
     }
 
-    /*
-     * =========================================================
-     * 设备绑定 / 解绑
-     * =========================================================
-     */
-
-    deviceBinding() {
-        this.createDeviceBindingModal();
-    }
-
-    createDeviceBindingModal() {
-        const oldModal =
-            document.getElementById(
-                'zeroth-device-modal'
-            );
-
-        if (oldModal) {
-            oldModal.remove();
-        }
-
-        const modal =
-            document.createElement('div');
-
-        modal.id =
-            'zeroth-device-modal';
-
-        const deviceSN =
-            this.configData.deviceSN || '';
-
-        const deviceTypeId =
-            this.configData.deviceTypeId || '';
-
-        modal.innerHTML = `
-            <div class="zeroth-device-overlay">
-
-                <div class="zeroth-device-panel">
-
-                    <div class="zeroth-device-header">
-
-                        <div>
-                            <div class="zeroth-device-title">
-                                设备绑定
-                            </div>
-
-                            <div class="zeroth-device-subtitle">
-                                管理当前配置的机器人设备
-                            </div>
-                        </div>
-
-                        <button
-                            type="button"
-                            id="zeroth-device-close"
-                            class="zeroth-device-close"
-                        >
-                            ×
-                        </button>
-
-                    </div>
-
-                    <div class="zeroth-device-content">
-
-                        <div class="zeroth-device-info-card">
-
-                            <div class="zeroth-device-info-title">
-                                当前设备
-                            </div>
-
-                            <div class="zeroth-device-info-row">
-
-                                <span class="zeroth-device-info-label">
-                                    Device-SN
-                                </span>
-
-                                <span
-                                    id="zeroth-device-sn-value"
-                                    class="zeroth-device-info-value"
-                                >
-                                    ${this.escapeHtml(
-                                        deviceSN || '未配置'
-                                    )}
-                                </span>
-
-                            </div>
-
-                            <div class="zeroth-device-info-row">
-
-                                <span class="zeroth-device-info-label">
-                                    Device-Type-Id
-                                </span>
-
-                                <span
-                                    class="zeroth-device-info-value"
-                                >
-                                    ${this.escapeHtml(
-                                        deviceTypeId || '未配置'
-                                    )}
-                                </span>
-
-                            </div>
-
-                        </div>
-
-                        <div class="zeroth-device-description">
-                            绑定设备后，当前账号将获得该机器人的使用权限。
-                            解绑后将解除当前设备与账号之间的绑定关系。
-                        </div>
-
-                        <div
-                            id="zeroth-device-result"
-                            class="zeroth-device-result"
-                        ></div>
-
-                        <div class="zeroth-device-actions">
-
-                            <button
-                                type="button"
-                                id="zeroth-device-bind"
-                                class="zeroth-device-action-button zeroth-device-bind-button"
-                            >
-                                <span class="zeroth-device-button-icon">
-                                    ✓
-                                </span>
-
-                                <span>
-                                    绑定设备
-                                </span>
-                            </button>
-
-                            <button
-                                type="button"
-                                id="zeroth-device-unbind"
-                                class="zeroth-device-action-button zeroth-device-unbind-button"
-                            >
-                                <span class="zeroth-device-button-icon">
-                                    −
-                                </span>
-
-                                <span>
-                                    解绑设备
-                                </span>
-                            </button>
-
-                        </div>
-
-                    </div>
-
-                    <div class="zeroth-device-footer">
-
-                        <button
-                            type="button"
-                            id="zeroth-device-cancel"
-                            class="zeroth-device-cancel"
-                        >
-                            关闭
-                        </button>
-
-                    </div>
-
-                </div>
-
-            </div>
-        `;
-
-        document.body.appendChild(modal);
-
-        /*
-         * 关闭
-         */
-        document
-            .getElementById('zeroth-device-close')
-            .addEventListener('click', () => {
-                this.closeDeviceBindingModal();
-            });
-
-        document
-            .getElementById('zeroth-device-cancel')
-            .addEventListener('click', () => {
-                this.closeDeviceBindingModal();
-            });
-
-        /*
-         * 绑定
-         */
-        document
-            .getElementById('zeroth-device-bind')
-            .addEventListener('click', () => {
-                this.bindDevice();
-            });
-
-        /*
-         * 解绑
-         */
-        document
-            .getElementById('zeroth-device-unbind')
-            .addEventListener('click', () => {
-                this.unbindDevice();
-            });
-
-        /*
-         * 点击遮罩关闭
-         */
-        const overlay =
-            modal.querySelector(
-                '.zeroth-device-overlay'
-            );
-
-        overlay.addEventListener(
-            'click',
-            event => {
-                if (event.target === overlay) {
-                    this.closeDeviceBindingModal();
-                }
-            }
-        );
-
-        /*
-         * ESC 关闭
-         */
-        modal.addEventListener(
-            'keydown',
-            event => {
-                if (event.key === 'Escape') {
-                    this.closeDeviceBindingModal();
-                }
-            }
-        );
-    }
-
-    /*
-     * =========================================================
-     * 绑定设备
-     * =========================================================
-     */
-
-    async bindDevice() {
-        /*
-         * 检查配置
-         */
-        if (!this.checkApiConfig()) {
-            return;
-        }
-
-        const button =
-            document.getElementById(
-                'zeroth-device-bind'
-            );
-
-        this.setDeviceButtonsLoading(true);
-
-        this.showDeviceResult(
-            '正在绑定设备，请稍候...',
-            'loading'
-        );
-
-        try {
-            const result =
-                await this.request(
-                    'POST',
-                    '/api/v1/user/bind/robot/biz',
-                    {
-                        device_sn:
-                            this.configData.deviceSN
-                    }
-                );
-
-            console.log(
-                '[Zeroth] bind device result:',
-                result
-            );
-
-            if (
-                result &&
-                (
-                    result.code === 200 ||
-                    result.code === 0
-                )
-            ) {
-                let message =
-                    result.msg ||
-                    '设备绑定成功';
-
-                /*
-                 * 如果接口返回 created，
-                 * 给用户补充显示。
-                 */
-                if (
-                    result.data &&
-                    typeof result.data.created === 'boolean'
-                ) {
-                    if (result.data.created) {
-                        message +=
-                            '，已创建用户并完成绑定';
-                    } else {
-                        message +=
-                            '，设备此前已经绑定';
-                    }
-                }
-
-                this.showDeviceResult(
-                    message,
-                    'success'
-                );
-            } else {
-                const message =
-                    result &&
-                    result.msg
-                        ? result.msg
-                        : '设备绑定失败';
-
-                this.showDeviceResult(
-                    message,
-                    'error'
-                );
-            }
-        } catch (error) {
-            console.error(
-                '[Zeroth] bind device failed:',
-                error
-            );
-
-            this.showDeviceResult(
-                error.message ||
-                    '设备绑定失败',
-                'error'
-            );
-        } finally {
-            this.setDeviceButtonsLoading(false);
-        }
-    }
-
-    /*
-     * =========================================================
-     * 解绑设备
-     * =========================================================
-     */
-
-    async unbindDevice() {
-        /*
-         * 检查配置
-         */
-        if (!this.checkApiConfig()) {
-            return;
-        }
-
-        this.setDeviceButtonsLoading(true);
-
-        this.showDeviceResult(
-            '正在解绑设备，请稍候...',
-            'loading'
-        );
-
-        try {
-            const result =
-                await this.request(
-                    'POST',
-                    '/api/v1/user/unbind/robot/biz',
-                    {
-                        device_sn:
-                            this.configData.deviceSN
-                    }
-                );
-
-            console.log(
-                '[Zeroth] unbind device result:',
-                result
-            );
-
-            if (
-                result &&
-                (
-                    result.code === 200 ||
-                    result.code === 0
-                )
-            ) {
-                this.showDeviceResult(
-                    result.msg ||
-                        '设备解绑成功',
-                    'success'
-                );
-            } else {
-                const message =
-                    result &&
-                    result.msg
-                        ? result.msg
-                        : '设备解绑失败';
-
-                this.showDeviceResult(
-                    message,
-                    'error'
-                );
-            }
-        } catch (error) {
-            console.error(
-                '[Zeroth] unbind device failed:',
-                error
-            );
-
-            this.showDeviceResult(
-                error.message ||
-                    '设备解绑失败',
-                'error'
-            );
-        } finally {
-            this.setDeviceButtonsLoading(false);
-        }
-    }
-
-    /*
-     * 检查 API 配置
-     */
-    checkApiConfig() {
-        if (!this.configData.accessKey) {
-            this.showDeviceResult(
-                '请先点击 config 配置 Access Key',
-                'error'
-            );
-
-            return false;
-        }
-
-        if (!this.configData.secret) {
-            this.showDeviceResult(
-                '请先点击 config 配置 Secret',
-                'error'
-            );
-
-            return false;
-        }
-
-        if (!this.configData.deviceSN) {
-            this.showDeviceResult(
-                '请先点击 config 配置 Device-SN',
-                'error'
-            );
-
-            return false;
-        }
-
-        if (!this.configData.deviceTypeId) {
-            this.showDeviceResult(
-                '请先点击 config 配置 Device-Type-Id',
-                'error'
-            );
-
-            return false;
-        }
-
-        return true;
-    }
-
-    /*
-     * 设置绑定按钮加载状态
-     */
-    setDeviceButtonsLoading(loading) {
-        const bindButton =
-            document.getElementById(
-                'zeroth-device-bind'
-            );
-
-        const unbindButton =
-            document.getElementById(
-                'zeroth-device-unbind'
-            );
-
-        if (!bindButton || !unbindButton) {
-            return;
-        }
-
-        bindButton.disabled =
-            loading;
-
-        unbindButton.disabled =
-            loading;
-
-        if (loading) {
-            bindButton.classList.add(
-                'zeroth-device-button-loading'
-            );
-
-            unbindButton.classList.add(
-                'zeroth-device-button-loading'
-            );
-
-            bindButton.dataset.oldText =
-                bindButton.innerText;
-
-            unbindButton.dataset.oldText =
-                unbindButton.innerText;
-
-            bindButton.innerHTML =
-                '<span class="zeroth-device-spinner"></span>处理中...';
-
-            unbindButton.innerHTML =
-                '<span class="zeroth-device-spinner"></span>处理中...';
-        } else {
-            bindButton.classList.remove(
-                'zeroth-device-button-loading'
-            );
-
-            unbindButton.classList.remove(
-                'zeroth-device-button-loading'
-            );
-
-            bindButton.innerHTML = `
-                <span class="zeroth-device-button-icon">
-                    ✓
-                </span>
-                <span>
-                    绑定设备
-                </span>
-            `;
-
-            unbindButton.innerHTML = `
-                <span class="zeroth-device-button-icon">
-                    −
-                </span>
-                <span>
-                    解绑设备
-                </span>
-            `;
-        }
-    }
-
-    /*
-     * 显示绑定结果
-     */
-    showDeviceResult(message, type) {
-        const result =
-            document.getElementById(
-                'zeroth-device-result'
-            );
-
-        if (!result) {
-            return;
-        }
-
-        result.className =
-            'zeroth-device-result';
-
-        if (type === 'success') {
-            result.classList.add(
-                'zeroth-device-result-success'
-            );
-        }
-
-        if (type === 'error') {
-            result.classList.add(
-                'zeroth-device-result-error'
-            );
-        }
-
-        if (type === 'loading') {
-            result.classList.add(
-                'zeroth-device-result-loading'
-            );
-        }
-
-        result.textContent =
-            message;
-    }
-
-    /*
-     * 关闭设备绑定窗口
-     */
-    closeDeviceBindingModal() {
-        const modal =
-            document.getElementById(
-                'zeroth-device-modal'
-            );
-
-        if (!modal) {
-            return;
-        }
-
-        modal.remove();
-    }
-
-    /*
-     * HTML 转义
-     */
-    escapeHtml(value) {
-        return String(value)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#039;');
-    }
-
-    /*
-     * =========================================================
-     * Timestamp
-     * =========================================================
-     */
-
-    generateTimestamp() {
-        return Math.floor(
-            Date.now() / 1000
-        ).toString();
-    }
-
-    /*
-     * =========================================================
-     * Nonce
-     * =========================================================
-     */
-
-    generateNonce() {
-        let nonce = '';
-
-        do {
-            const randomPart =
-                Math.random()
-                    .toString(36)
-                    .substring(2, 15);
-
-            const timePart =
-                Date.now().toString(36);
-
-            nonce =
-                `${timePart}-${randomPart}`;
-        } while (
-            this.usedNonces.has(nonce)
-        );
-
-        this.usedNonces.add(nonce);
-
-        setTimeout(() => {
-            this.usedNonces.delete(nonce);
-        }, 5 * 60 * 1000);
-
-        return nonce;
-    }
-    /*
-    * =========================================================
-    * SHA256
-    * =========================================================
-    */
-
-    async sha256Hex(text) {
-        const encoder =
-            new TextEncoder();
-
-        const data =
-            encoder.encode(text);
-
-        const hashBuffer =
-            await crypto.subtle.digest(
-                'SHA-256',
-                data
-            );
-
-        return this.bufferToHex(
-            hashBuffer
-        );
-    }
-
-    /*
-    * =========================================================
-    * HMAC-SHA256
-    * =========================================================
-    */
-
-    async hmacSha256Hex(
-        key,
-        text
-    ) {
-        const encoder =
-            new TextEncoder();
-
-        const keyData =
-            encoder.encode(key);
-
-        const textData =
-            encoder.encode(text);
-
-        const cryptoKey =
-            await crypto.subtle.importKey(
-                'raw',
-                keyData,
-                {
-                    name: 'HMAC',
-                    hash: 'SHA-256'
-                },
-                false,
-                ['sign']
-            );
-
-        const signatureBuffer =
-            await crypto.subtle.sign(
-                'HMAC',
-                cryptoKey,
-                textData
-            );
-
-        return this.bufferToHex(
-            signatureBuffer
-        );
-    }
-
-    /*
-    * =========================================================
-    * ArrayBuffer -> 小写十六进制
-    * =========================================================
-    */
-
-    bufferToHex(buffer) {
-        const bytes =
-            new Uint8Array(buffer);
-
-        let result = '';
-
-        for (let i = 0; i < bytes.length; i++) {
-            result +=
-                bytes[i]
-                    .toString(16)
-                    .padStart(2, '0');
-        }
-
-        return result;
-    }
-
-    /*
-     * =========================================================
-     * Signature
-     * =========================================================
-     *
-     * 当前暂时留空。
-     *
-     * 后续拿到乐享 v2 签名规则之后，
-     * 只需要修改这里。
-     */
-
-    async generateSignature({
-        method,
-        path,
-        query,
-        body,
-        accessKey,
-        secret,
-        timestamp,
-        nonce
-    }) {
-        /*
-         * =========================================================
-         * 1. method
-         * 必须大写
-         * =========================================================
-         */
-    
-        method =
-            String(method || '')
-                .trim()
-                .toUpperCase();
-    
-        /*
-         * =========================================================
-         * 2. path
-         * 为空时使用 /
-         * =========================================================
-         */
-    
-        path =
-            String(path || '/');
-    
-        if (!path.startsWith('/')) {
-            path = '/' + path;
-        }
-    
-        /*
-         * =========================================================
-         * 3. query
-         *
-         * 对齐 Go:
-         *
-         * r.URL.Query().Encode()
-         *
-         * key 按字典序排序
-         * URL 编码
-         * 空格使用 +
-         * =========================================================
-         */
-    
-        const queryPairs = [];
-    
-        if (query && typeof query === 'object') {
-            Object.keys(query)
-                .sort()
-                .forEach(key => {
-                    const value = query[key];
-    
-                    if (
-                        value === undefined ||
-                        value === null
-                    ) {
-                        queryPairs.push([
-                            key,
-                            ''
-                        ]);
-    
-                        return;
-                    }
-    
-                    /*
-                     * 如果 value 是数组，
-                     * 按多个 query 参数处理。
-                     *
-                     * 例如：
-                     *
-                     * {
-                     *     id: ['1', '2']
-                     * }
-                     *
-                     * =>
-                     *
-                     * id=1&id=2
-                     */
-    
-                    if (Array.isArray(value)) {
-                        value.forEach(item => {
-                            queryPairs.push([
-                                key,
-                                String(item)
-                            ]);
-                        });
-    
-                        return;
-                    }
-    
-                    queryPairs.push([
-                        key,
-                        String(value)
-                    ]);
-                });
-        }
-    
-        /*
-         * URLSearchParams 会：
-         *
-         * - URL encode
-         * - 空格编码成 +
-         *
-         * 因此符合文档要求。
-         */
-    
-        const queryParams =
-            new URLSearchParams();
-    
-        queryPairs.forEach(
-            ([key, value]) => {
-                queryParams.append(
-                    key,
-                    value
-                );
-            }
-        );
-    
-        const canonicalQuery =
-            queryParams.toString();
-    
-        /*
-         * =========================================================
-         * 4. bodyHash
-         *
-         * 对原始 JSON 字符串进行 SHA256。
-         *
-         * 无 body：
-         *
-         * SHA256("")
-         *
-         * =========================================================
-         */
-    
-        let rawBody = '';
-    
-        if (body !== null && body !== undefined) {
-            if (typeof body === 'string') {
-                rawBody = body;
-            } else {
-                /*
-                 * 注意：
-                 *
-                 * 这里必须和真正 fetch() 发送的 body
-                 * 使用完全相同的 JSON.stringify() 结果。
-                 */
-    
-                rawBody =
-                    JSON.stringify(body);
-            }
-        }
-    
-        const bodyHash =
-            await this.sha256Hex(rawBody);
-    
-        /*
-         * =========================================================
-         * 5. Header 相关字段
-         * =========================================================
-         */
-    
-        const contentType =
-            'application/json'
-                .trim()
-                .toLowerCase();
-    
-        /*
-         * 当前 API 地址：
-         *
-         * https://api-open-test.joyin-ai.com
-         *
-         * 这里需要取 host。
-         *
-         * 注意：
-         *
-         * 文档 Python 示例使用：
-         *
-         * parsed.netloc
-         *
-         * 所以这里也使用 URL.host。
-         */
-    
-        const apiURL =
-            new URL(
-                this.baseURL + path
-            );
-    
-        const host =
-            apiURL.host
-                .trim()
-                .toLowerCase();
-    
-        /*
-         * =========================================================
-         * 6. 固定签名版本
-         * =========================================================
-         */
-    
-        const signatureVersion =
-            'v2';
-    
-        const apiVersion =
-            'v1';
-    
-        /*
-         * =========================================================
-         * 7. Device 信息
-         * =========================================================
-         */
-    
-        const deviceSN =
-            String(
-                this.configData.deviceSN ||
-                ''
-            ).trim();
-    
-        const deviceTypeId =
-            String(
-                this.configData.deviceTypeId ||
-                ''
-            ).trim();
-    
-        /*
-         * =========================================================
-         * 8. Access Key
-         * =========================================================
-         */
-    
-        const ak =
-            String(
-                accessKey || ''
-            ).trim();
-    
-        /*
-         * =========================================================
-         * 9. Secret Key
-         * =========================================================
-         */
-    
-        const sk =
-            String(
-                secret || ''
-            ).trim();
-    
-        /*
-         * =========================================================
-         * 10. 生成签名串
-         *
-         * 顺序必须严格保持和 API 文档一致。
-         * =========================================================
-         */
-    
-        const stringToSign = [
-            `method=${method}`,
-    
-            `path=${path}`,
-    
-            `query=${canonicalQuery}`,
-    
-            `bodyHash=${bodyHash}`,
-    
-            'signedHeaders=content-type;host;device-sn;device-type-id;x-api-version',
-    
-            `device_sn=${deviceSN}`,
-    
-            `device_type_id=${deviceTypeId}`,
-    
-            `contentType=${contentType}`,
-    
-            `host=${host}`,
-    
-            `signature_version=${signatureVersion}`,
-    
-            `access_key=${ak}`,
-    
-            `timestamp=${timestamp}`,
-    
-            `nonce=${nonce}`,
-    
-            `api_version=${apiVersion}`
-        ].join('\n');
-    
-        /*
-         * =========================================================
-         * 11. 输出签名串，方便调试
-         * =========================================================
-         */
-    
-        console.log(
-            '[Zeroth] string_to_sign:'
-        );
-    
-        console.log(
-            stringToSign
-        );
-    
-        /*
-         * =========================================================
-         * 12. HMAC-SHA256
-         *
-         * 使用 SK 作为 HMAC Key
-         * =========================================================
-         */
-    
-        const signature =
-            await this.hmacSha256Hex(
-                sk,
-                stringToSign
-            );
-    
-        console.log(
-            '[Zeroth] signature:',
-            signature
-        );
-    
-        return signature;
-    }
-
-    /*
-     * =========================================================
-     * Header
-     * =========================================================
-     */
-
-    buildHeaders({
-        timestamp,
-        nonce,
-        signature
-    }) {
-        return {
-            'Content-Type': 'application/json',
-
-            'X-Access-Key':
-                this.configData.accessKey,
-
-            'X-Timestamp':
-                timestamp,
-
-            'X-Nonce':
-                nonce,
-
-            'X-Signature':
-                signature,
-
-            'Device-SN':
-                this.configData.deviceSN,
-
-            'Device-Type-Id':
-                this.configData.deviceTypeId,
-
-            'X-Api-Version':
-                'v1',
-
-            'X-Signature-Version':
-                'v2'
-        };
-    }
-
-    /*
-     * =========================================================
-     * 通用 API 请求
-     * =========================================================
-     */
-
-    // async request(
-    //     method,
-    //     path,
-    //     body = null,
-    //     query = {}
-    // ) {
-    //     if (!this.configData.accessKey) {
-    //         throw new Error(
-    //             '请先配置 Access Key'
-    //         );
-    //     }
-
-    //     if (!this.configData.secret) {
-    //         throw new Error(
-    //             '请先配置 Secret'
-    //         );
-    //     }
-
-    //     if (!this.configData.deviceSN) {
-    //         throw new Error(
-    //             '请先配置 Device-SN'
-    //         );
-    //     }
-
-    //     if (!this.configData.deviceTypeId) {
-    //         throw new Error(
-    //             '请先配置 Device-Type-Id'
-    //         );
-    //     }
-
-    //     /*
-    //      * 每次请求生成新的 Timestamp
-    //      */
-    //     const timestamp =
-    //         this.generateTimestamp();
-
-    //     /*
-    //      * 每次请求生成新的 Nonce
-    //      */
-    //     const nonce =
-    //         this.generateNonce();
-
-    //     /*
-    //      * 生成签名
-    //      */
-    //     const signature =
-    //         await this.generateSignature({
-    //             method,
-    //             path,
-    //             query,
-    //             body,
-    //             accessKey:
-    //                 this.configData.accessKey,
-    //             secret:
-    //                 this.configData.secret,
-    //             timestamp,
-    //             nonce
-    //         });
-
-    //     /*
-    //      * 组装请求 Header
-    //      */
-    //     const headers =
-    //         this.buildHeaders({
-    //             timestamp,
-    //             nonce,
-    //             signature
-    //         });
-
-    //     console.log(
-    //         '=============================='
-    //     );
-
-    //     console.log(
-    //         '[Zeroth] Joyin API Request'
-    //     );
-
-    //     console.log(
-    //         'Method:',
-    //         method
-    //     );
-
-    //     console.log(
-    //         'URL:',
-    //         this.baseURL + path
-    //     );
-
-    //     console.log(
-    //         'Headers:',
-    //         headers
-    //     );
-
-    //     console.log(
-    //         'Body:',
-    //         body
-    //     );
-
-    //     console.log(
-    //         'Query:',
-    //         query
-    //     );
-
-    //     console.log(
-    //         'Timestamp:',
-    //         timestamp
-    //     );
-
-    //     console.log(
-    //         'Nonce:',
-    //         nonce
-    //     );
-
-    //     console.log(
-    //         '=============================='
-    //     );
-
-    //     /*
-    //      * 当前签名还没有实现。
-    //      */
-    //     // if (!signature) {
-    //     //     console.warn(
-    //     //         '[Zeroth] X-Signature 当前为空。'
-    //     //     );
-
-    //     //     console.warn(
-    //     //         '[Zeroth] 请先实现 generateSignature()。'
-    //     //     );
-
-    //     //     return {
-    //     //         success: false,
-    //     //         signatureRequired: true,
-    //     //         timestamp,
-    //     //         nonce,
-    //     //         headers,
-    //     //         body
-    //     //     };
-    //     // }
-
-    //     /*
-    //      * URL
-    //      */
-    //     let url =
-    //         this.baseURL + path;
-
-    //     const searchParams =
-    //         new URLSearchParams();
-
-    //     Object.keys(query || {})
-    //         .forEach(key => {
-    //             if (
-    //                 query[key] !== undefined &&
-    //                 query[key] !== null
-    //             ) {
-    //                 searchParams.append(
-    //                     key,
-    //                     String(query[key])
-    //                 );
-    //             }
-    //         });
-
-    //     const queryString =
-    //         searchParams.toString();
-
-    //     if (queryString) {
-    //         url += `?${queryString}`;
-    //     }
-
-    //     let response;
-
-    //     try {
-    //         response =
-    //             await fetch(url, {
-    //                 method,
-    //                 headers,
-
-    //                 body:
-    //                     body === null
-    //                         ? undefined
-    //                         : JSON.stringify(body)
-    //             });
-    //     } catch (error) {
-    //         console.error(
-    //             '[Zeroth] Joyin API network error:',
-    //             error
-    //         );
-
-    //         throw new Error(
-    //             '网络请求失败，请检查网络连接'
-    //         );
-    //     }
-
-    //     const text =
-    //         await response.text();
-
-    //     let data;
-
-    //     try {
-    //         data =
-    //             text
-    //                 ? JSON.parse(text)
-    //                 : null;
-    //     } catch (error) {
-    //         data = text;
-    //     }
-
-    //     console.log(
-    //         '[Zeroth] Joyin API Response:',
-    //         response.status,
-    //         data
-    //     );
-
-    //     if (!response.ok) {
-    //         throw new Error(
-    //             `HTTP ${response.status}: ${
-    //                 typeof data === 'string'
-    //                     ? data
-    //                     : JSON.stringify(data)
-    //             }`
-    //         );
-    //     }
-
-    //     return data;
-    // }
-    async request(
-        method,
-        path,
-        body = null,
-        query = {}
-    ) {
-        if (!this.configData.accessKey) {
-            throw new Error(
-                '请先配置 Access Key'
-            );
-        }
-    
-        if (!this.configData.secret) {
-            throw new Error(
-                '请先配置 Secret'
-            );
-        }
-    
-        if (!this.configData.deviceSN) {
-            throw new Error(
-                '请先配置 Device-SN'
-            );
-        }
-    
-        if (!this.configData.deviceTypeId) {
-            throw new Error(
-                '请先配置 Device-Type-Id'
-            );
-        }
-    
-        /*
-         * 每次请求生成新的 Timestamp
-         */
-        const timestamp =
-            this.generateTimestamp();
-    
-        /*
-         * 每次请求生成新的 Nonce
-         */
-        const nonce =
-            this.generateNonce();
-    
-        /*
-         * 生成签名
-         *
-         * 这里完全保持你原来的逻辑
-         */
-        const signature =
-            await this.generateSignature({
-                method,
-                path,
-                query,
-                body,
-                accessKey:
-                    this.configData.accessKey,
-                secret:
-                    this.configData.secret,
-                timestamp,
-                nonce
-            });
-    
-        /*
-         * 生成 Joyin 请求 Header
-         *
-         * 这里仍然由前端生成
-         */
-        const headers =
-            this.buildHeaders({
-                timestamp,
-                nonce,
-                signature
-            });
-    
-        /*
-         * 构造 Joyin URL
-         */
-        let url =
-            this.baseURL + path;
-    
-        /*
-         * 构造 Query
-         */
-        const searchParams =
-            new URLSearchParams();
-    
-        Object.keys(query || {})
-            .forEach(key => {
-                if (
-                    query[key] !== undefined &&
-                    query[key] !== null
-                ) {
-                    searchParams.append(
-                        key,
-                        String(query[key])
-                    );
-                }
-            });
-    
-        const queryString =
-            searchParams.toString();
-    
-        if (queryString) {
-            url += `?${queryString}`;
-        }
-    
-        /*
-         * =====================================================
-         * 非常重要
-         *
-         * 在前端先把 Body 序列化一次。
-         *
-         * 这样发送给 Node 的 body
-         * 就是最终要发送给 Joyin 的原始字符串。
-         * =====================================================
-         */
-        let rawBody;
-    
-        if (
-            body === null ||
-            body === undefined
-        ) {
-            rawBody = null;
-        } else if (
-            typeof body === 'string'
-        ) {
-            rawBody = body;
-        } else {
-            rawBody =
-                JSON.stringify(body);
-        }
-    
-        /*
-         * 调试日志
-         */
-        console.log(
-            '=============================='
-        );
-    
-        console.log(
-            '[Zeroth] Joyin API Request'
-        );
-    
-        console.log(
-            'Method:',
-            method
-        );
-    
-        console.log(
-            'Joyin URL:',
-            url
-        );
-    
-        console.log(
-            'Proxy URL:',
-            'http://localhost:3003/api/joyin/proxy'
-        );
-    
-        console.log(
-            'Headers:',
-            headers
-        );
-    
-        console.log(
-            'Body:',
-            rawBody
-        );
-    
-        console.log(
-            'Query:',
-            query
-        );
-    
-        console.log(
-            'Timestamp:',
-            timestamp
-        );
-    
-        console.log(
-            'Nonce:',
-            nonce
-        );
-    
-        console.log(
-            '=============================='
-        );
-    
-        /*
-         * =====================================================
-         * 请求本地 Node 代理
-         *
-         * 不再直接请求 Joyin
-         * =====================================================
-         */
-        let response;
-    
-        try {
-            response =
-                await fetch(
-                    'http://localhost:3003/api/joyin/proxy',
-                    {
-                        method: 'POST',
-    
-                        headers: {
-                            'Content-Type':
-                                'application/json'
-                        },
-    
-                        body:
-                            JSON.stringify({
-                                url,
-                                method,
-                                headers,
-                                body: rawBody
-                            })
-                    }
-                );
-        } catch (error) {
-            console.error(
-                '[Zeroth] Joyin Proxy network error:',
-                error
-            );
-    
-            throw new Error(
-                '无法连接本地 Joyin 代理服务，请确认 Node 代理服务已经启动'
-            );
-        }
-    
-        /*
-         * 读取 Node 返回的数据
-         *
-         * Node 返回的就是 Joyin 原始响应
-         */
-        const text =
-            await response.text();
-    
-        let data;
-    
-        try {
-            data =
-                text
-                    ? JSON.parse(text)
-                    : null;
-        } catch (error) {
-            data = text;
-        }
-    
-        console.log(
-            '[Zeroth] Joyin API Response:',
-            response.status,
-            data
-        );
-    
-        /*
-         * 保持你原来的错误处理逻辑
-         */
-        if (!response.ok) {
-            throw new Error(
-                `HTTP ${response.status}: ${
-                    typeof data === 'string'
-                        ? data
-                        : JSON.stringify(data)
-                }`
-            );
-        }
-    
-        return data;
-    }
-
-    /*
-     * =========================================================
-     * 机器人运动
-     * =========================================================
-     */
-
-    async move(
-        linearX,
-        angularZ,
-        durationMs,
-        place
-    ) {
-        linearX =
-            Number(linearX);
-
-        angularZ =
-            Number(angularZ);
-
-        durationMs =
-            Number(durationMs);
-
-        if (!Number.isFinite(linearX)) {
-            linearX = 0;
-        }
-
-        if (!Number.isFinite(angularZ)) {
-            angularZ = 0;
-        }
-
-        if (!Number.isFinite(durationMs)) {
-            durationMs = 1000;
-        }
-
-        durationMs =
-            Math.max(
-                1,
-                Math.floor(durationMs)
-            );
-
-        return this.request(
-            'POST',
-            '/api/v1/open/interaction/cmd',
-            {
-                cmd_type:
-                    'motion.control',
-
-                status:
-                    'move',
-
-                data: {
-                    linear_x:
-                        linearX,
-
-                    angular_z:
-                        angularZ,
-
-                    duration_ms:
-                        durationMs,
-
-                    mode:
-                        place
-                }
-            }
-        );
-    }
-
-    moveForward(args) {
-        const speed =
-            Math.abs(
-                Number(args.SPEED)
-            );
-
-        const time =
-            Number(args.TIME);
-        const place = args.PLACE
-
-        return this.move(
-            speed,
-            0,
-            time,
-            place
-        );
-    }
-
-    moveBackward(args) {
-        const speed =
-            Math.abs(
-                Number(args.SPEED)
-            );
-
-        const time =
-            Number(args.TIME);
-
-        const place = args.PLACE
-
-        return this.move(
-            -speed,
-            0,
-            time,
-            place
-        );
-    }
-
-    turnLeft(args) {
-        const speed =
-            Math.abs(
-                Number(args.SPEED)
-            );
-
-        const time =
-            Number(args.TIME);
-
-        const place = args.PLACE
-
-        return this.move(
-            0,
-            speed,
-            time,
-            place
-        );
-    }
-
-    turnRight(args) {
-        const speed =
-            Math.abs(
-                Number(args.SPEED)
-            );
-
-        const time =
-            Number(args.TIME);
-        const place = args.PLACE
-
-        return this.move(
-            0,
-            -speed,
-            time,
-            place
-        );
-    }
-
-    stop() {
-        return this.request(
-            'POST',
-            '/api/v1/open/interaction/cmd',
-            {
-                cmd_type:
-                    'motion.control',
-
-                status:
-                    'stop'
-            }
-        );
-    }
-
-    emergencyStop() {
-        return this.request(
-            'POST',
-            '/api/v1/open/interaction/cmd',
-            {
-                cmd_type:
-                    'motion.control',
-
-                status:
-                    'emergency_stop'
-            }
-        );
-    }
-
-    chargeStart(){
-        return this.request(
-            'POST',
-            '/api/v1/open/charge/start'
-            
-        );
-    }
-
-    chargeStop(){
-        return this.request(
-            'POST',
-            '/api/v1/open/charge/stop'
-            
-        );
-    }
-    chargeCancel(){
-        return this.request(
-            'POST',
-            '/api/v1open/charge/cancel'
-            
-        );
-    }
-    chargeState(){
-        return this.request(
-            'GET',
-            '/api/v1/open/charge/status'
-            
-        );
-    }
-
-
-    chargeLeave(){
-        return this.request(
-            'POST',
-            '/api/v1/open/charge/leave'
-            
-        );
-    }
-    chargeLeaveState(){
-        return this.request(
-            'GET',
-            '/v1/device/status'
-            
-        );
-    }
-
-    action(args){
-        return this.request(
-            'POST',
-            '/api/v1/device/interaction/cmd',
-            {
-                cmd_type:
-                    args.ACTION,
-
-                status:
-                    'on'
-            }
-        );
-    }
-    actionModel(args){
-        return this.request(
-            'POST',
-            '/api/v1/open/interaction/cmd',
-            {
-                cmd_type:
-                    'motion.action',
-
-                status:
-                    'start',
-                data:{
-                    action:args.MODEL
-                }
-            }
-        );
-    }
-    emoj(args){
-        return this.request(
-            'POST',
-            '/api/v1/open/emoji/index',
-            {
-                data:args.EMO
-            }
-        );
-    }
-    /*
-     * =========================================================
-     * Config 弹窗 CSS
-     * =========================================================
-     */
-
-    injectConfigModalStyle() {
-        if (
-            document.getElementById(
-                'zeroth-config-style'
-            )
-        ) {
-            return;
-        }
-
-        const style =
-            document.createElement('style');
-
-        style.id =
-            'zeroth-config-style';
-
-        style.textContent = `
-            #zeroth-config-modal {
-                position: fixed;
-                left: 0;
-                top: 0;
-                width: 100vw;
-                height: 100vh;
-                z-index: 999999;
-                font-family: Arial, sans-serif;
-            }
-
-            .zeroth-config-overlay {
-                position: absolute;
-                left: 0;
-                top: 0;
-                width: 100%;
-                height: 100%;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                background: rgba(0, 0, 0, 0.42);
-            }
-
-            .zeroth-config-panel {
-                width: 430px;
-                max-width: calc(100vw - 40px);
-                background: #ffffff;
-                border-radius: 14px;
-                box-shadow:
-                    0 18px 50px rgba(0, 0, 0, 0.22);
-                overflow: hidden;
-                box-sizing: border-box;
-            }
-
-            .zeroth-config-header {
-                height: 64px;
-                padding: 0 22px;
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-                border-bottom: 1px solid #eeeeee;
-                box-sizing: border-box;
-            }
-
-            .zeroth-config-title {
-                font-size: 20px;
-                font-weight: 600;
-                color: #333333;
-            }
-
-            .zeroth-config-close {
-                width: 34px;
-                height: 34px;
-                border: none;
-                background: transparent;
-                color: #888888;
-                font-size: 27px;
-                line-height: 30px;
-                border-radius: 7px;
-                cursor: pointer;
-            }
-
-            .zeroth-config-close:hover {
-                background: #f3f3f3;
-                color: #333333;
-            }
-
-            .zeroth-config-description {
-                padding: 18px 22px 4px 22px;
-                color: #777777;
-                font-size: 13px;
-                line-height: 20px;
-            }
-
-            .zeroth-config-form {
-                padding: 18px 22px 8px 22px;
-            }
-
-            .zeroth-config-field {
-                margin-bottom: 17px;
-            }
-
-            .zeroth-config-field label {
-                display: block;
-                margin-bottom: 7px;
-                color: #444444;
-                font-size: 14px;
-                font-weight: 500;
-            }
-
-            .zeroth-config-field input,
-            .zeroth-config-field select {
-                width: 100%;
-                height: 42px;
-                padding: 0 12px;
-                border: 1px solid #d9d9d9;
-                border-radius: 7px;
-                outline: none;
-                background: #ffffff;
-                color: #333333;
-                font-size: 14px;
-                box-sizing: border-box;
-            }
-
-            .zeroth-config-field input:focus,
-            .zeroth-config-field select:focus {
-                border-color: #575e75;
-                box-shadow:
-                    0 0 0 3px rgba(
-                        87,
-                        94,
-                        117,
-                        0.10
-                    );
-            }
-
-            .zeroth-config-field input::placeholder {
-                color: #aaaaaa;
-            }
-
-            .zeroth-secret-wrapper {
-                position: relative;
-            }
-
-            .zeroth-secret-wrapper input {
-                padding-right: 58px;
-            }
-
-            .zeroth-secret-toggle {
-                position: absolute;
-                right: 8px;
-                top: 50%;
-                transform: translateY(-50%);
-                border: none;
-                background: transparent;
-                color: #777777;
-                font-size: 12px;
-                cursor: pointer;
-                padding: 5px 6px;
-            }
-
-            .zeroth-secret-toggle:hover {
-                color: #333333;
-            }
-
-            .zeroth-config-input-error {
-                border-color: #e05252 !important;
-                box-shadow:
-                    0 0 0 3px rgba(
-                        224,
-                        82,
-                        82,
-                        0.10
-                    ) !important;
-            }
-
-            .zeroth-config-error {
-                margin-top: 5px;
-                color: #e05252;
-                font-size: 12px;
-            }
-
-            .zeroth-config-tip {
-                margin: 2px 22px 20px 22px;
-                padding: 10px 12px;
-                display: flex;
-                align-items: flex-start;
-                gap: 8px;
-                background: #f7f7f8;
-                border-radius: 7px;
-                color: #777777;
-                font-size: 12px;
-                line-height: 18px;
-                box-sizing: border-box;
-            }
-
-            .zeroth-config-tip-icon {
-                width: 16px;
-                height: 16px;
-                flex: 0 0 16px;
-                margin-top: 1px;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                border: 1px solid #999999;
-                border-radius: 50%;
-                color: #777777;
-                font-size: 10px;
-                box-sizing: border-box;
-            }
-
-            .zeroth-config-footer {
-                padding: 15px 22px;
-                display: flex;
-                justify-content: flex-end;
-                gap: 10px;
-                border-top: 1px solid #eeeeee;
-                background: #fafafa;
-                box-sizing: border-box;
-            }
-
-            .zeroth-config-button {
-                height: 38px;
-                padding: 0 19px;
-                border-radius: 7px;
-                font-size: 14px;
-                cursor: pointer;
-                box-sizing: border-box;
-            }
-
-            .zeroth-config-cancel {
-                border: 1px solid #d7d7d7;
-                background: #ffffff;
-                color: #555555;
-            }
-
-            .zeroth-config-cancel:hover {
-                background: #f3f3f3;
-            }
-
-            .zeroth-config-save {
-                border: 1px solid #575e75;
-                background: #575e75;
-                color: #ffffff;
-            }
-
-            .zeroth-config-save:hover {
-                background: #4c5369;
-            }
-
-            .zeroth-config-toast {
-                position: fixed;
-                left: 50%;
-                bottom: 35px;
-                z-index: 1000000;
-                padding: 10px 18px;
-                border-radius: 7px;
-                background: #333333;
-                color: #ffffff;
-                font-size: 13px;
-                opacity: 0;
-                transform:
-                    translate(-50%, 10px);
-                transition:
-                    opacity 0.2s,
-                    transform 0.2s;
-                pointer-events: none;
-            }
-
-            .zeroth-config-toast-show {
-                opacity: 1;
-                transform:
-                    translate(-50%, 0);
-            }
-
-            @media (max-width: 520px) {
-                .zeroth-config-panel {
-                    max-width:
-                        calc(100vw - 24px);
-                }
-
-                .zeroth-config-header {
-                    padding: 0 18px;
-                }
-
-                .zeroth-config-form {
-                    padding-left: 18px;
-                    padding-right: 18px;
-                }
-
-                .zeroth-config-description {
-                    padding-left: 18px;
-                    padding-right: 18px;
-                }
-
-                .zeroth-config-tip {
-                    margin-left: 18px;
-                    margin-right: 18px;
-                }
-
-                .zeroth-config-footer {
-                    padding-left: 18px;
-                    padding-right: 18px;
-                }
-            }
-        `;
-
-        document.head.appendChild(style);
-    }
-
-    /*
-     * =========================================================
-     * 设备绑定弹窗 CSS
-     * =========================================================
-     */
-
-    injectDeviceModalStyle() {
-        if (
-            document.getElementById(
-                'zeroth-device-style'
-            )
-        ) {
-            return;
-        }
-
-        const style =
-            document.createElement('style');
-
-        style.id =
-            'zeroth-device-style';
-
-        style.textContent = `
-            #zeroth-device-modal {
-                position: fixed;
-                left: 0;
-                top: 0;
-                width: 100vw;
-                height: 100vh;
-                z-index: 999999;
-                font-family: Arial, sans-serif;
-            }
-
-            .zeroth-device-overlay {
-                position: absolute;
-                left: 0;
-                top: 0;
-                width: 100%;
-                height: 100%;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                background: rgba(0, 0, 0, 0.42);
-            }
-
-            .zeroth-device-panel {
-                width: 440px;
-                max-width: calc(100vw - 40px);
-                background: #ffffff;
-                border-radius: 14px;
-                overflow: hidden;
-                box-shadow:
-                    0 18px 50px rgba(0, 0, 0, 0.22);
-                box-sizing: border-box;
-            }
-
-            .zeroth-device-header {
-                min-height: 72px;
-                padding: 0 22px;
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-                border-bottom: 1px solid #eeeeee;
-                box-sizing: border-box;
-            }
-
-            .zeroth-device-title {
-                color: #333333;
-                font-size: 20px;
-                font-weight: 600;
-            }
-
-            .zeroth-device-subtitle {
-                margin-top: 5px;
-                color: #999999;
-                font-size: 12px;
-            }
-
-            .zeroth-device-close {
-                width: 34px;
-                height: 34px;
-                border: none;
-                background: transparent;
-                color: #888888;
-                font-size: 27px;
-                line-height: 30px;
-                border-radius: 7px;
-                cursor: pointer;
-            }
-
-            .zeroth-device-close:hover {
-                background: #f3f3f3;
-                color: #333333;
-            }
-
-            .zeroth-device-content {
-                padding: 20px 22px 22px 22px;
-            }
-
-            .zeroth-device-info-card {
-                padding: 15px 16px;
-                background: #f7f7f8;
-                border-radius: 9px;
-                box-sizing: border-box;
-            }
-
-            .zeroth-device-info-title {
-                margin-bottom: 12px;
-                color: #444444;
-                font-size: 14px;
-                font-weight: 600;
-            }
-
-            .zeroth-device-info-row {
-                min-height: 29px;
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-                gap: 15px;
-            }
-
-            .zeroth-device-info-label {
-                color: #888888;
-                font-size: 13px;
-            }
-
-            .zeroth-device-info-value {
-                max-width: 260px;
-                overflow: hidden;
-                text-overflow: ellipsis;
-                white-space: nowrap;
-                color: #333333;
-                font-size: 13px;
-                font-family: Consolas, monospace;
-            }
-
-            .zeroth-device-description {
-                margin-top: 15px;
-                color: #777777;
-                font-size: 12px;
-                line-height: 19px;
-            }
-
-            .zeroth-device-result {
-                min-height: 0;
-                margin-top: 14px;
-                padding: 0;
-                border-radius: 7px;
-                font-size: 13px;
-                line-height: 20px;
-                box-sizing: border-box;
-            }
-
-            .zeroth-device-result:not(:empty) {
-                padding: 10px 12px;
-            }
-
-            .zeroth-device-result-success {
-                background: #eef8f1;
-                color: #368052;
-            }
-
-            .zeroth-device-result-error {
-                background: #fff1f1;
-                color: #d44d4d;
-            }
-
-            .zeroth-device-result-loading {
-                background: #f4f4f5;
-                color: #777777;
-            }
-
-            .zeroth-device-actions {
-                margin-top: 18px;
-                display: flex;
-                gap: 12px;
-            }
-
-            .zeroth-device-action-button {
-                flex: 1;
-                height: 48px;
-                border-radius: 8px;
-                border: 1px solid;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                gap: 7px;
-                font-size: 14px;
-                cursor: pointer;
-                transition:
-                    background 0.15s,
-                    border-color 0.15s;
-            }
-
-            .zeroth-device-bind-button {
-                border-color: #575e75;
-                background: #575e75;
-                color: #ffffff;
-            }
-
-            .zeroth-device-bind-button:hover:not(:disabled) {
-                background: #4c5369;
-            }
-
-            .zeroth-device-unbind-button {
-                border-color: #d5d5d5;
-                background: #ffffff;
-                color: #555555;
-            }
-
-            .zeroth-device-unbind-button:hover:not(:disabled) {
-                background: #f5f5f5;
-            }
-
-            .zeroth-device-action-button:disabled {
-                opacity: 0.65;
-                cursor: not-allowed;
-            }
-
-            .zeroth-device-button-icon {
-                font-size: 16px;
-                line-height: 1;
-            }
-
-            .zeroth-device-spinner {
-                width: 14px;
-                height: 14px;
-                border: 2px solid rgba(255,255,255,0.35);
-                border-top-color: currentColor;
-                border-radius: 50%;
-                animation:
-                    zeroth-device-spin 0.7s linear infinite;
-            }
-
-            .zeroth-device-unbind-button
-                .zeroth-device-spinner {
-                border-color: rgba(0,0,0,0.15);
-                border-top-color: #555555;
-            }
-
-            @keyframes zeroth-device-spin {
-                from {
-                    transform: rotate(0deg);
-                }
-
-                to {
-                    transform: rotate(360deg);
-                }
-            }
-
-            .zeroth-device-footer {
-                height: 65px;
-                padding: 0 22px;
-                display: flex;
-                align-items: center;
-                justify-content: flex-end;
-                border-top: 1px solid #eeeeee;
-                background: #fafafa;
-                box-sizing: border-box;
-            }
-
-            .zeroth-device-cancel {
-                height: 38px;
-                padding: 0 20px;
-                border: 1px solid #d7d7d7;
-                border-radius: 7px;
-                background: #ffffff;
-                color: #555555;
-                font-size: 14px;
-                cursor: pointer;
-            }
-
-            .zeroth-device-cancel:hover {
-                background: #f3f3f3;
-            }
-
-            @media (max-width: 520px) {
-                .zeroth-device-panel {
-                    max-width:
-                        calc(100vw - 24px);
-                }
-
-                .zeroth-device-header {
-                    padding-left: 18px;
-                    padding-right: 18px;
-                }
-
-                .zeroth-device-content {
-                    padding-left: 18px;
-                    padding-right: 18px;
-                }
-
-                .zeroth-device-footer {
-                    padding-left: 18px;
-                    padding-right: 18px;
-                }
-
-                .zeroth-device-actions {
-                    flex-direction: column;
-                }
-            }
-        `;
-
-        document.head.appendChild(style);
+    connect() {
+        this.showConnectDialog();
     }
 }
 
