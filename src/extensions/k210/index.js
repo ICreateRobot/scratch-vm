@@ -175,6 +175,16 @@ class k210 {
     //   menuIconURI: actuatorIcon,
       blocks: [
 
+        {
+            func:'showKflashDialog',
+            blockType:BlockType.BUTTON,
+            text: formatMessage({
+                id: 'k210.showKflashDialog',
+                default: 'start flash',
+                description: 'k210.showKflashDialog'
+            }),
+        },
+
         
         {
             opcode: 'settings',
@@ -1714,6 +1724,913 @@ class k210 {
 //         return item
 
 //     }
+
+
+
+
+showKflashDialog() {
+    const oldDialog = document.getElementById('kflash-dialog');
+    if (oldDialog) oldDialog.remove();
+
+    const oldStyle = document.getElementById('kflash-dialog-style');
+    if (oldStyle) oldStyle.remove();
+
+    const style = document.createElement('style');
+    style.id = 'kflash-dialog-style';
+
+    style.textContent = `
+        #kflash-dialog {
+            position: fixed;
+            inset: 0;
+            z-index: 999999;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            background: rgba(0, 0, 0, .35);
+            font-family: "Segoe UI", Arial, sans-serif;
+            color: #333;
+        }
+
+        #kflash-dialog * {
+            box-sizing: border-box;
+        }
+
+        .kflash-panel {
+            width: 560px;
+            max-width: 100%;
+            max-height: calc(100vh - 40px);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            background: #fff;
+            border: 1px solid #e8e8e8;
+            border-radius: 10px;
+            box-shadow: 0 12px 35px rgba(0,0,0,.12);
+            animation: kf-show .18s ease;
+        }
+
+        @keyframes kf-show {
+            from {
+                opacity: 0;
+                transform: translateY(8px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .kflash-header {
+            height: 65px;
+            padding: 0 22px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            border-bottom: 1px solid #eee;
+        }
+
+        .kflash-heading {
+            font-size: 17px;
+            font-weight: 600;
+            color: #292929;
+        }
+
+        .kflash-subheading {
+            margin-top: 4px;
+            font-size: 12px;
+            color: #999;
+        }
+
+        .kflash-close {
+            width: 30px;
+            height: 30px;
+            border: none;
+            border-radius: 5px;
+            background: transparent;
+            color: #999;
+            font-size: 21px;
+            cursor: pointer;
+        }
+
+        .kflash-close:hover {
+            background: #f2f2f2;
+            color: #333;
+        }
+
+        .kflash-body {
+            padding: 22px;
+            overflow-y: auto;
+        }
+
+        .kflash-section {
+            margin-bottom: 22px;
+        }
+
+        .kflash-section-title {
+            margin-bottom: 12px;
+            color: #333;
+            font-size: 13px;
+            font-weight: 600;
+        }
+
+        .kflash-card {
+            padding: 16px;
+            border: 1px solid #ebebeb;
+            border-radius: 7px;
+            background: #fff;
+        }
+
+        .kflash-mode-group {
+            display: flex;
+            gap: 12px;
+        }
+
+        .kflash-mode-option {
+            flex: 1;
+            cursor: pointer;
+        }
+
+        .kflash-mode-option input {
+            display: none;
+        }
+
+        .kflash-mode-content {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 13px;
+            border: 1px solid #e5e5e5;
+            border-radius: 6px;
+            background: #fff;
+            transition: .15s;
+        }
+
+        .kflash-mode-content:hover {
+            border-color: #aaa;
+        }
+
+        .kflash-mode-option input:checked + .kflash-mode-content {
+            border-color: #5d9b75;
+            background: #f5faf6;
+        }
+
+        .kflash-mode-icon {
+            width: 34px;
+            height: 34px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 6px;
+            background: #f2f2f2;
+            font-size: 17px;
+        }
+
+        .kflash-mode-name {
+            color: #333;
+            font-size: 13px;
+            font-weight: 600;
+        }
+
+        .kflash-mode-desc {
+            margin-top: 4px;
+            color: #999;
+            font-size: 11px;
+        }
+
+        .kflash-field {
+            margin-top: 16px;
+        }
+
+        .kflash-label {
+            display: block;
+            margin-bottom: 8px;
+            color: #555;
+            font-size: 12px;
+            font-weight: 600;
+        }
+
+        .kflash-select,
+        .kflash-input {
+            width: 100%;
+            height: 37px;
+            padding: 0 10px;
+            outline: none;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            background: #fff;
+            color: #333;
+            font-size: 13px;
+            transition: border-color .15s;
+        }
+
+        .kflash-select:focus,
+        .kflash-input:focus {
+            border-color: #78a889;
+        }
+
+        .kflash-select option {
+            background: #fff;
+            color: #333;
+        }
+
+        .kflash-firmware {
+            min-height: 65px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 11px;
+            border: 1px dashed #ddd;
+            border-radius: 6px;
+            background: #fafafa;
+        }
+
+        .kflash-file-left {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            min-width: 0;
+        }
+
+        .kflash-file-icon {
+            width: 36px;
+            height: 36px;
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 5px;
+            background: #eee;
+            font-size: 17px;
+        }
+
+        .kflash-file-info {
+            min-width: 0;
+        }
+
+        .kflash-file-name {
+            color: #444;
+            font-size: 12px;
+            font-weight: 600;
+            overflow-wrap: anywhere;
+        }
+
+        .kflash-file-desc {
+            margin-top: 4px;
+            color: #999;
+            font-size: 11px;
+        }
+
+        .kflash-btn {
+            height: 34px;
+            padding: 0 13px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 5px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            background: #fff;
+            color: #555;
+            font-size: 12px;
+            cursor: pointer;
+            transition: .15s;
+            white-space: nowrap;
+        }
+
+        .kflash-btn:hover:not(:disabled) {
+            background: #f5f5f5;
+            border-color: #bbb;
+        }
+
+        .kflash-btn:disabled {
+            opacity: .5;
+            cursor: not-allowed;
+        }
+
+        .kflash-btn-primary {
+            height: 37px;
+            min-width: 110px;
+            padding: 0 17px;
+            border-color: #5d9270;
+            background: #5d9270;
+            color: #fff;
+            font-weight: 600;
+        }
+
+        .kflash-btn-primary:hover:not(:disabled) {
+            border-color: #4d8060;
+            background: #4d8060;
+        }
+
+        .kflash-config-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 14px;
+        }
+
+        .kflash-port-row {
+            display: flex;
+            gap: 7px;
+        }
+
+        .kflash-port-row .kflash-select {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .kflash-status-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 9px;
+        }
+
+        .kflash-status {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            color: #999;
+            font-size: 12px;
+        }
+
+        .kflash-status-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: #bbb;
+        }
+
+        .kflash-status.running .kflash-status-dot {
+            background: #c99b43;
+            animation: kf-blink 1s infinite;
+        }
+
+        .kflash-status.success {
+            color: #58946c;
+        }
+
+        .kflash-status.success .kflash-status-dot {
+            background: #58946c;
+        }
+
+        .kflash-status.error {
+            color: #d65b5b;
+        }
+
+        .kflash-status.error .kflash-status-dot {
+            background: #d65b5b;
+        }
+
+        @keyframes kf-blink {
+            50% { opacity: .35; }
+        }
+
+        .kflash-log {
+            height: 155px;
+            overflow-y: auto;
+            padding: 12px;
+            border: 1px solid #e8e8e8;
+            border-radius: 6px;
+            background: #fafafa;
+            color: #666;
+            font-family: Consolas, monospace;
+            font-size: 11px;
+            line-height: 1.8;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        .kflash-log::-webkit-scrollbar,
+        .kflash-body::-webkit-scrollbar {
+            width: 5px;
+        }
+
+        .kflash-log::-webkit-scrollbar-thumb,
+        .kflash-body::-webkit-scrollbar-thumb {
+            background: #ddd;
+            border-radius: 5px;
+        }
+
+        .kflash-footer {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding-top: 17px;
+            border-top: 1px solid #eee;
+        }
+
+        .kflash-footer-tip {
+            color: #aaa;
+            font-size: 11px;
+        }
+
+        .kflash-footer-actions {
+            display: flex;
+            gap: 8px;
+        }
+
+        .kflash-hidden {
+            display: none !important;
+        }
+
+        @media (max-width: 540px) {
+            #kflash-dialog {
+                padding: 10px;
+            }
+
+            .kflash-header {
+                padding: 0 16px;
+            }
+
+            .kflash-body {
+                padding: 16px;
+            }
+
+            .kflash-config-grid {
+                grid-template-columns: 1fr;
+                gap: 0;
+            }
+
+            .kflash-mode-group {
+                flex-direction: column;
+            }
+
+            .kflash-footer {
+                align-items: flex-start;
+                flex-direction: column;
+            }
+
+            .kflash-footer-actions {
+                width: 100%;
+            }
+
+            .kflash-footer-actions button {
+                flex: 1;
+            }
+        }
+    `;
+
+    document.head.appendChild(style);
+
+    const dialog = document.createElement('div');
+    dialog.id = 'kflash-dialog';
+
+    dialog.innerHTML = `
+        <div class="kflash-panel">
+
+            <div class="kflash-header">
+                <div>
+                    <div class="kflash-heading">K210 固件烧录</div>
+                    <div class="kflash-subheading">
+                        KFLASH Firmware Download
+                    </div>
+                </div>
+
+                <button class="kflash-close" id="kf-close">×</button>
+            </div>
+
+            <div class="kflash-body">
+
+                <!-- 固件配置 -->
+                <div class="kflash-section">
+                    <div class="kflash-section-title">
+                        固件配置
+                    </div>
+
+                    <div class="kflash-card">
+
+                        <div class="kflash-mode-group">
+
+                            <label class="kflash-mode-option">
+                                <input type="radio"
+                                    name="kf-mode"
+                                    value="default"
+                                    checked>
+
+                                <div class="kflash-mode-content">
+                                    <div class="kflash-mode-icon">💾</div>
+                                    <div>
+                                        <div class="kflash-mode-name">
+                                            默认固件
+                                        </div>
+                                        <div class="kflash-mode-desc">
+                                            使用内置
+                                        </div>
+                                    </div>
+                                </div>
+                            </label>
+
+                            <label class="kflash-mode-option">
+                                <input type="radio"
+                                    name="kf-mode"
+                                    value="custom">
+
+                                <div class="kflash-mode-content">
+                                    <div class="kflash-mode-icon">📁</div>
+                                    <div>
+                                        <div class="kflash-mode-name">
+                                            自定义固件
+                                        </div>
+                                        <div class="kflash-mode-desc">
+                                            选择本地文件
+                                        </div>
+                                    </div>
+                                </div>
+                            </label>
+
+                        </div>
+
+                        <div class="kflash-field kflash-hidden"
+                            id="kf-file-area">
+
+                            <label class="kflash-label">
+                                固件文件
+                            </label>
+
+                            <div class="kflash-firmware">
+
+                                <div class="kflash-file-left">
+                                    <div class="kflash-file-icon">📄</div>
+
+                                    <div class="kflash-file-info">
+                                        <div class="kflash-file-name"
+                                            id="kf-file-name">
+                                            尚未选择固件
+                                        </div>
+
+                                        <div class="kflash-file-desc">
+                                            请选择需要烧录的 .kfpkg 文件
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <button class="kflash-btn"
+                                    id="kf-select-file">
+                                    选择文件
+                                </button>
+
+                            </div>
+
+                            <input type="file"
+                                id="kf-file-input"
+                                accept=".kfpkg"
+                                style="display:none">
+                        </div>
+
+                    </div>
+                </div>
+
+                <!-- 烧录配置 -->
+                <div class="kflash-section">
+
+                    <div class="kflash-section-title">
+                        烧录参数
+                    </div>
+
+                    <div class="kflash-card">
+
+                        <div class="kflash-config-grid">
+
+                            <div class="kflash-field" style="margin-top:0">
+                                <label class="kflash-label">
+                                    串口号
+                                </label>
+
+                                <div class="kflash-port-row">
+                                    <select class="kflash-select"
+                                        id="kf-port">
+                                        <option value="">
+                                            正在获取串口...
+                                        </option>
+                                    </select>
+
+                                    <button class="kflash-btn"
+                                        id="kf-refresh"
+                                        title="刷新串口">
+                                        ↻ 刷新
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div class="kflash-field" style="margin-top:0">
+                                <label class="kflash-label">
+                                    波特率
+                                </label>
+
+                                <select class="kflash-select" id="kf-baud">
+                                    <option value="115200">115200</option>
+                                    <option value="230400">230400</option>
+                                    <option value="460800">460800</option>
+                                    <option value="921600">921600</option>
+                                    <option value="1500000" selected>
+                                        1500000
+                                    </option>
+                                    <option value="2000000">2000000</option>
+                                    <option value="3000000">3000000</option>
+                                    <option value="custom">自定义</option>
+                                </select>
+                            </div>
+
+                        </div>
+
+                        <div class="kflash-field kflash-hidden"
+                            id="kf-custom-baud-area">
+
+                            <label class="kflash-label">
+                                自定义波特率
+                            </label>
+
+                            <input class="kflash-input"
+                                id="kf-custom-baud"
+                                type="number"
+                                value="1500000"
+                                min="1">
+                        </div>
+
+                    </div>
+                </div>
+
+                <!-- 烧录日志 -->
+                <div class="kflash-section">
+
+                    <div class="kflash-section-title">
+                        烧录日志
+                    </div>
+
+                    <div class="kflash-status-row">
+                        <div class="kflash-status" id="kf-status">
+                            <span class="kflash-status-dot"></span>
+                            <span id="kf-status-text">
+                                等待开始烧录
+                            </span>
+                        </div>
+
+                        <span style="font-size:11px;color:#aaa">
+                            KFLASH
+                        </span>
+                    </div>
+
+                    <div class="kflash-log" id="kf-log">等待烧录任务...</div>
+
+                </div>
+
+                <!-- 底部按钮 -->
+                <div class="kflash-footer">
+
+                    <div class="kflash-footer-tip">
+                        请勿在烧录过程中断开设备
+                    </div>
+
+                    <div class="kflash-footer-actions">
+
+                        <button class="kflash-btn"
+                            id="kf-cancel">
+                            关闭
+                        </button>
+
+                        <button class="kflash-btn kflash-btn-primary"
+                            id="kf-start">
+                            开始烧录
+                        </button>
+
+                    </div>
+
+                </div>
+
+            </div>
+        </div>
+    `;
+
+    document.body.appendChild(dialog);
+
+    const $ = (id) => dialog.querySelector('#' + id);
+
+    let selectedFile = null;
+    let running = false;
+    let removeProgressListener = null;
+
+    const close = () => {
+        if (running) return;
+
+        dialog.remove();
+        style.remove();
+
+        if (removeProgressListener) {
+            removeProgressListener();
+            removeProgressListener = null;
+        } else if (
+            typeof window.parent.EditorPreload.removeKflashProgressListener === 'function'
+        ) {
+            window.parent.EditorPreload.removeKflashProgressListener();
+        }
+    };
+
+    $('kf-close').onclick = close;
+    $('kf-cancel').onclick = close;
+
+    // 固件模式切换
+    dialog.querySelectorAll('input[name="kf-mode"]').forEach(radio => {
+        radio.onchange = () => {
+            $('kf-file-area').classList.toggle(
+                'kflash-hidden',
+                radio.value !== 'custom' || !radio.checked
+            );
+        };
+    });
+
+    // 选择固件
+    $('kf-select-file').onclick = () => {
+        $('kf-file-input').click();
+    };
+
+    $('kf-file-input').onchange = (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const ext = file.name.split('.').pop().toLowerCase();
+
+        if (!['kfpkg'].includes(ext)) {
+            alert('请选择 .kfpkg 格式的固件文件');
+            e.target.value = '';
+            return;
+        }
+
+        selectedFile = file;
+        $('kf-file-name').textContent = file.name;
+    };
+
+    // 波特率切换
+    $('kf-baud').onchange = () => {
+        $('kf-custom-baud-area').classList.toggle(
+            'kflash-hidden',
+            $('kf-baud').value !== 'custom'
+        );
+    };
+
+    // 获取串口
+    async function refreshPorts() {
+        const select = $('kf-port');
+        select.innerHTML = '<option value="">正在获取...</option>';
+
+        try {
+            const ports = await window.parent.EditorPreload.listPorts();
+
+            select.innerHTML = '';
+
+            if (!ports || ports.length === 0) {
+                select.innerHTML = '<option value="">未检测到串口</option>';
+                return;
+            }
+
+            ports.forEach(port => {
+                const portName = typeof port === 'string'
+                    ? port
+                    : port.path || port.port || port.comName;
+
+                if (!portName) return;
+
+                const option = document.createElement('option');
+                option.value = portName;
+                option.textContent = portName;
+
+                select.appendChild(option);
+            });
+
+            if (select.options.length === 0) {
+                select.innerHTML = '<option value="">未检测到有效串口</option>';
+            }
+
+        } catch (error) {
+            select.innerHTML = '<option value="">串口获取失败</option>';
+            appendLog('串口获取失败：' + error.message);
+        }
+    }
+
+    $('kf-refresh').onclick = refreshPorts;
+
+    // 输出日志
+    function appendLog(message) {
+        const log = $('kf-log');
+        log.textContent += '\n' + message;
+        log.scrollTop = log.scrollHeight;
+    }
+
+    // 更新状态
+    function setStatus(message, type = '') {
+        $('kf-status').className = 'kflash-status ' + type;
+        $('kf-status-text').textContent = message;
+    }
+
+    // 监听烧录进度
+    const onProgress = (data) => {
+        if (!running) return;
+
+        if (data.message) {
+            appendLog(data.message);
+        }
+    };
+
+    if (typeof window.parent.EditorPreload.onKflashProgress === 'function') {
+        removeProgressListener =
+            window.parent.EditorPreload.onKflashProgress(onProgress);
+    }
+
+    // 开始烧录
+    $('kf-start').onclick = async () => {
+        if (running) return;
+
+        const port = $('kf-port').value;
+        const baudSelect = $('kf-baud').value;
+
+        const baudRate = baudSelect === 'custom'
+            ? Number($('kf-custom-baud').value)
+            : Number(baudSelect);
+
+        const mode = dialog.querySelector(
+            'input[name="kf-mode"]:checked'
+        ).value;
+
+        if (!port) {
+            alert('请先选择串口');
+            return;
+        }
+
+        if (!Number.isSafeInteger(baudRate) || baudRate <= 0) {
+            alert('请输入有效的波特率');
+            return;
+        }
+
+        let files = [];
+
+        if (mode === 'custom') {
+            if (!selectedFile) {
+                alert('请先选择固件文件');
+                return;
+            }
+
+            const getFilePath = window.parent.EditorPreload.getFilePath;
+
+            if (typeof getFilePath !== 'function') {
+                alert('请在 preload 中实现 getFilePath 方法');
+                return;
+            }
+
+            const filePath = getFilePath(selectedFile);
+
+            if (!filePath) {
+                alert('无法获取固件文件路径');
+                return;
+            }
+
+            files = [filePath];
+        }
+
+        running = true;
+
+        $('kf-start').disabled = true;
+        $('kf-refresh').disabled = true;
+        $('kf-select-file').disabled = true;
+
+        $('kf-start').textContent = '正在烧录...';
+
+        setStatus('正在烧录，请勿断开设备...', 'running');
+
+        $('kf-log').textContent = '正在启动 KFLASH...';
+
+        try {
+            await window.parent.EditorPreload.kflashDownload(
+                port,
+                baudRate,
+                files
+            );
+
+            setStatus('固件烧录成功！', 'success');
+            appendLog('\n========== 烧录成功 ==========');
+
+        } catch (error) {
+            setStatus('烧录失败！', 'error');
+            appendLog('\n========== 烧录失败 ==========');
+            appendLog(error.message || JSON.stringify(error));
+
+        } finally {
+            running = false;
+
+            $('kf-start').disabled = false;
+            $('kf-refresh').disabled = false;
+            $('kf-select-file').disabled = false;
+
+            $('kf-start').textContent = '开始烧录';
+        }
+    };
+
+    // 初始化串口
+    refreshPorts();
+
+    return dialog;
+}
+
 
 
    waitForThreeZeros(timeoutMs = 6000) {
