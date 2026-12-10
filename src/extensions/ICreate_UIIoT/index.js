@@ -134,13 +134,13 @@ class UIIoT {
             //     }
             // },
             {
-                opcode: 'connectWifi',
+                opcode: 'connectNetwork',
                 blockType: BlockType.COMMAND,
                 blockIconURI: icon,
                 text: formatMessage({
-                    id: 'UIIoT.connectWifi',
-                    default: 'connect wifi [SSID] password [PASSWORD]',
-                    description: 'UIIoT.connectWifi'
+                    id: 'UIIoT.connectNetwork',
+                    default: 'connect network [SSID] password [PASSWORD]',
+                    description: 'UIIoT.connectNetwork'
                 }),
                 arguments: {
                     SSID: {
