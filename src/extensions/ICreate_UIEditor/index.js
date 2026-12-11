@@ -63,6 +63,8 @@ class UIEditor {
     }
 
     getInfo () {
+        // 坐标参数统一使用当前 VM 支持的普通数字输入，保留原有默认值。
+        // 开关和滑块事件通过帽子块底部连接脚本，旧的 SUBSTACK 参数不在积木文案中生成输入框。
         const blocks = [];
         const menus = {};
         for (const type of COMPONENT_TYPES) {
@@ -245,11 +247,11 @@ class UIEditor {
                         menu: 'labelMenu'
                     },
                     X: {
-                        type: ArgumentType.NUMRES0_320,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     },
                     Y: {
-                        type: ArgumentType.NUMRES0_240,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     }
                 }
@@ -268,7 +270,7 @@ class UIEditor {
                         menu: 'labelMenu'
                     },
                     X: {
-                        type: ArgumentType.NUMRES0_320,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     }
                 }
@@ -287,7 +289,7 @@ class UIEditor {
                         menu: 'labelMenu'
                     },
                     Y: {
-                        type: ArgumentType.NUMRES0_240,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     }
                 }
@@ -437,11 +439,11 @@ class UIEditor {
                         menu: 'rectangleMenu'
                     },
                     X: {
-                        type: ArgumentType.NUMRES0_320,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     },
                     Y: {
-                        type: ArgumentType.NUMRES0_240,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     }       
                 }
@@ -460,7 +462,7 @@ class UIEditor {
                         menu: 'rectangleMenu'
                     },
                     X: {
-                        type: ArgumentType.NUMRES0_320,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     }
                 }
@@ -479,7 +481,7 @@ class UIEditor {
                         menu: 'rectangleMenu'
                     },
                     Y: {
-                        type: ArgumentType.NUMRES0_240,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     }
                 }
@@ -568,11 +570,11 @@ class UIEditor {
                         menu: 'circleMenu'
                     },
                     X: {
-                        type: ArgumentType.NUMRES0_320,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     },
                     Y: {        
-                        type: ArgumentType.NUMRES0_240,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     }
                 }
@@ -591,7 +593,7 @@ class UIEditor {
                         menu: 'circleMenu'
                     },
                     X: {
-                        type: ArgumentType.NUMRES0_320,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     }
                 }
@@ -610,7 +612,7 @@ class UIEditor {
                         menu: 'circleMenu'
                     },
                     Y: {
-                        type: ArgumentType.NUMRES0_240,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     }
                 }
@@ -681,19 +683,19 @@ class UIEditor {
                         menu: 'lineMenu'
                     },
                     X1: {
-                        type: ArgumentType.NUMRES0_320,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     },
                     Y1: {        
-                        type: ArgumentType.NUMRES0_240,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     },
                     X2: {
-                        type: ArgumentType.NUMRES0_320,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     },
                     Y2: {        
-                        type: ArgumentType.NUMRES0_240,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     }
                 }
@@ -824,11 +826,11 @@ class UIEditor {
                         menu: 'imageMenu'
                     },
                     X: {
-                        type: ArgumentType.NUMRES0_320,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     },
                     Y: {    
-                        type: ArgumentType.NUMRES0_240,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0 
                     }
                 }
@@ -847,7 +849,7 @@ class UIEditor {
                         menu: 'imageMenu'
                     },
                     X: {
-                        type: ArgumentType.NUMRES0_320,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     }
                 }
@@ -866,7 +868,7 @@ class UIEditor {
                         menu: 'imageMenu'
                     },
                     Y: {
-                        type: ArgumentType.NUMRES0_240,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     }
                 }
@@ -978,11 +980,11 @@ class UIEditor {
                         menu: 'buttonMenu'
                     },
                     X: {
-                        type: ArgumentType.NUMRES0_320,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     },
                     Y: {
-                        type: ArgumentType.NUMRES0_240,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     }
                 }
@@ -1001,7 +1003,7 @@ class UIEditor {
                         menu: 'buttonMenu'
                     },
                     X: {
-                        type: ArgumentType.NUMRES0_320,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     }
                 }
@@ -1020,7 +1022,7 @@ class UIEditor {
                         menu: 'buttonMenu'
                     },
                     Y: {
-                        type: ArgumentType.NUMRES0_240,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     }
                 }
@@ -1224,11 +1226,11 @@ class UIEditor {
                         menu: 'switchMenu'
                     },
                     X: {
-                        type: ArgumentType.NUMRES0_320,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     },
                     Y: {
-                        type: ArgumentType.NUMRES0_240,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     }
                 }
@@ -1247,7 +1249,7 @@ class UIEditor {
                         menu: 'switchMenu'
                     },
                     X: {
-                        type: ArgumentType.NUMRES0_320,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     }
                 }
@@ -1266,7 +1268,7 @@ class UIEditor {
                         menu: 'switchMenu'
                     },
                     Y: {
-                        type: ArgumentType.NUMRES0_240,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     }
                 }
@@ -1308,7 +1310,7 @@ class UIEditor {
                         menu: 'switchStateMenu'
                     },
                     SUBSTACK: {                    
-                        type: ArgumentType.STATEMENT
+                        type: ArgumentType.NUMBER
                     }
                  }
             },
@@ -1435,11 +1437,11 @@ class UIEditor {
                         menu: 'sliderMenu'
                     },
                     X: {
-                        type: ArgumentType.NUMRES0_320,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     },
                     Y: {
-                        type: ArgumentType.NUMRES0_240,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     }
                 }
@@ -1458,7 +1460,7 @@ class UIEditor {
                         menu: 'sliderMenu'
                     },
                     X: {
-                        type: ArgumentType.NUMRES0_320,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     }
                 }
@@ -1477,7 +1479,7 @@ class UIEditor {
                         menu: 'sliderMenu'
                     },
                     Y: {
-                        type: ArgumentType.NUMRES0_240,
+                        type: ArgumentType.NUMBER,
                         defaultValue: 0
                     }
                 }
@@ -1516,7 +1518,7 @@ class UIEditor {
                         menu: 'sliderMenu'
                     },
                     SUBSTACK: {                    
-                        type: ArgumentType.STATEMENT
+                        type: ArgumentType.NUMBER
                     }
                 }
             },
