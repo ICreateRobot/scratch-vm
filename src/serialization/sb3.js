@@ -1058,6 +1058,19 @@ const deserializeBlocks = function (blocks) {
         block.id = blockId; // add id back to block since it wasn't serialized
         block.inputs = deserializeInputs(block.inputs, blockId, blocks);
         block.fields = deserializeFields(block.fields);
+
+        // IoT 读数帽只接受 DATA。恢复曾经带底部连接口的项目时，把下接语句
+        // 移到旁边作为独立积木链，保留内容并避免 Blockly 加载不存在的连接口。
+        if (block.next && /^UIIoT_(?:label|image|gauge)Callback$/.test(block.opcode)) {
+            const nextBlock = blocks[block.next];
+            if (nextBlock && nextBlock.parent === blockId) {
+                nextBlock.parent = null;
+                nextBlock.topLevel = true;
+                nextBlock.x = (block.x || 0) + 320;
+                nextBlock.y = block.y || 0;
+            }
+            block.next = null;
+        }
     }
     return blocks;
 };

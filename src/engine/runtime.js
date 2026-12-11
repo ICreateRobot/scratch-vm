@@ -345,6 +345,9 @@ class Runtime extends EventEmitter {
          */
         this.threads = [];
 
+        // GUI 在下载模式下关闭本地脚本执行；标准 Scratch 播放器默认允许执行。
+        this.scriptExecutionEnabled = true;
+
         this.threadMap = new Map();
 
         /** @type {!Sequencer} */
@@ -1537,7 +1540,9 @@ class Runtime extends EventEmitter {
                 blockInfo.isEdgeActivated = true;
             }
             blockJSON.outputShape = ScratchBlocksConstants.OUTPUT_SHAPE_SQUARE;
-            blockJSON.nextStatement = null; // null = available connection; undefined = terminal
+            if (!blockInfo.isTerminal) {
+                blockJSON.nextStatement = null; // null = available connection; undefined = terminal
+            }
             break;
         case BlockType.CONDITIONAL:
         case BlockType.LOOP:
@@ -2222,6 +2227,7 @@ class Runtime extends EventEmitter {
      *     determines whether we show a visual report when turning on the script.
      */
     toggleScript (topBlockId, opts) {
+        if (!this.scriptExecutionEnabled) return;
         opts = Object.assign({
             target: this._editingTarget,
             stackClick: false
@@ -2252,6 +2258,7 @@ class Runtime extends EventEmitter {
      * @param {?Target} optTarget target Target to run script on. If not supplied, uses editing target.
      */
     addMonitorScript (topBlockId, optTarget) {
+        if (!this.scriptExecutionEnabled) return;
         if (!optTarget) optTarget = this._editingTarget;
         for (let i = 0; i < this.threads.length; i++) {
             // Don't re-add the script if it's already running
@@ -2310,6 +2317,8 @@ class Runtime extends EventEmitter {
      */
     startHats (requestedHatOpcode,
         optMatchFields, optTarget) {
+        // 键鼠、扩展事件和每帧轮询的帽子积木都从这里启动本地脚本。
+        if (!this.scriptExecutionEnabled) return [];
         if (!Object.prototype.hasOwnProperty.call(this._hats, requestedHatOpcode)) {
             // No known hat with this opcode.
             return;
@@ -2556,9 +2565,25 @@ class Runtime extends EventEmitter {
     }
 
     /**
+     * 切换本地积木的执行权限，保留 VM 的编辑、渲染和项目加载能力。
+     * @param {boolean} enabled 是否允许在本地运行脚本。
+     */
+    setScriptExecutionEnabled (enabled) {
+        if (this.scriptExecutionEnabled === enabled) return;
+        this.scriptExecutionEnabled = enabled;
+        if (!enabled) {
+            // 先禁止启动新线程，再停止旧线程并立即清除运行中的黄色高亮。
+            this.stopAll();
+            this._updateGlows();
+            this._emitProjectRunStatus(0);
+        }
+    }
+
+    /**
      * Start all threads that start with the green flag.
      */
     greenFlag () {
+        if (!this.scriptExecutionEnabled) return;
         this.stopAll();
         this.emit(Runtime.PROJECT_START);
         this.updateCurrentMSecs();

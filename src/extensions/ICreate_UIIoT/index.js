@@ -158,7 +158,9 @@ class UIIoT {
             // =====================
             {
                 opcode: 'labelCallback',
-                blockType: BlockType.HATCUT,
+                // 读数起始积木只用 DATA 插槽提供返回值，底部不连接语句积木。
+                blockType: BlockType.HAT,
+                isTerminal: true,
                 hideFromPalette: true,
                 text: formatMessage({
                     id: 'UIIoT.labelCallback',
@@ -183,7 +185,8 @@ class UIIoT {
             // =====================
             {
                 opcode: 'imageCallback',
-                blockType: BlockType.HATCUT,
+                blockType: BlockType.HAT,
+                isTerminal: true,
                 hideFromPalette: true,
                 text: formatMessage({
                     id: 'UIIoT.imageCallback',
@@ -292,7 +295,8 @@ class UIIoT {
             // =====================
             {
                 opcode: 'gaugeCallback',
-                blockType: BlockType.HATCUT,
+                blockType: BlockType.HAT,
+                isTerminal: true,
                 hideFromPalette: true,
                 text: formatMessage({
                     id: 'UIIoT.gaugeCallback',
