@@ -70,6 +70,7 @@ defaultBuiltinExtensions['zeroth'] = () => require('../extensions/zeroth');
 
 defaultBuiltinExtensions['UIEditor'] = () => require('../extensions/ICreate_UIEditor');
 defaultBuiltinExtensions['UIIoT'] = () => require('../extensions/ICreate_UIIoT');
+defaultBuiltinExtensions['AIBoard'] = () => require('../extensions/ICreate_AIBoard');
 
 /**
  * @typedef {object} ArgumentInfo - Information about an extension block argument
