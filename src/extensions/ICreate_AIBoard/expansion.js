@@ -146,8 +146,8 @@ const legacyPortSensorBlocks = [
     reporter('readUltrasonicEchoAtPort', '超声波 Trig [PIN] Echo [ECHO] 的回波（µs） 超时 [TIMEOUT] µs', {
         ...legacyUltrasonicPorts, TIMEOUT: number(30000)
     }),
-    reporter('readJoystickAtPort', 'I²C 摇杆的坐标（X、Y）'),
-    reporter('readJoystickDirectionAtPort', 'I²C 摇杆的方向 阈值 [THRESHOLD]', {THRESHOLD: number(50)})
+    reporter('readJoystickAtPort', '摇杆的坐标（X、Y）'),
+    // reporter('readJoystickDirectionAtPort', 'I²C 摇杆的方向 阈值 [THRESHOLD]', {THRESHOLD: number(50)})
 ];
 
 // 旧项目分别保存点亮和熄灭的操作码，新工具箱把两种动作合并为一个下拉菜单。
@@ -170,16 +170,16 @@ const portBlocks = [
     reporter('readUltrasonicDistanceAutoAtPort', '超声波 [PIN] 的距离（cm）', analogPort),
 
     // I²C 摇杆使用固定总线及地址。用户选择 X 或 Y，由 Python 生成器从固件读数中取一个数值。
-    reporter('readJoystickAxis', 'I²C 摇杆 [AXIS] 轴的值', {AXIS: menu('expansionJoystickAxis', 'X')}),
+    reporter('readJoystickAxis', '摇杆 [AXIS] 轴的值', {AXIS: menu('expansionJoystickAxis', 'X')}),
 
     // P7 由板载 RGB 共享。接线到 P7 时，程序需先调用 bot.rgb.enable(enabled=False) 释放引脚。
-    label('LED'),
-    command('setLedStateAtPort', '将 LED [PIN] [STATE]', {
-        ...digitalPort, STATE: menu('expansionLedState', 'True')
-    }),
-    command('setLedBrightnessAtPort', '设置 LED [PIN] 的亮度 [VALUE]（0–1023）', {
-        ...digitalPort, VALUE: number(512)
-    }),
+    // label('LED'),
+    // command('setLedStateAtPort', '将 LED [PIN] [STATE]', {
+    //     ...digitalPort, STATE: menu('expansionLedState', 'True')
+    // }),
+    // command('setLedBrightnessAtPort', '设置 LED [PIN] 的亮度 [VALUE]（0–1023）', {
+    //     ...digitalPort, VALUE: number(512)
+    // }),
 
     label('风扇'),
     command('setFanSpeedAtPort', '设置风扇 [PIN] 的 PWM 值 [VALUE]（0–1023）', {
@@ -188,63 +188,63 @@ const portBlocks = [
     command('stopFanAtPort', '停止风扇 [PIN]', digitalPort),
 
     // 常用角度积木默认采用固件参数，配置积木允许按端口指定不同规格的舵机。
-    label('普通舵机'),
+    label('舵机'),
     command('writeServoAngleAtPort', '设置舵机 [PORT] 的角度 [ANGLE]°', {...servoPort, ANGLE: number(90)}),
-    command('detachServoAtPort', '关闭舵机 [PORT] 的输出', servoPort),
-    command('configureServoAtPort', '配置舵机 [PORT] 的脉宽 [MIN] 到 [MAX] µs 最大角度 [ANGLE]°', {
-        ...servoPort, MIN: number(600), MAX: number(2400), ANGLE: number(300)
-    }),
+    // command('detachServoAtPort', '关闭舵机 [PORT] 的输出', servoPort),
+    // command('configureServoAtPort', '配置舵机 [PORT] 的脉宽 [MIN] 到 [MAX] µs 最大角度 [ANGLE]°', {
+    //     ...servoPort, MIN: number(600), MAX: number(2400), ANGLE: number(300)
+    // }),
 
     // 伺服电机通过外壳灯颜色选择 I²C 地址。定时运行的超时留空时由固件计算。
-    label('I²C 伺服电机'),
-    command('runServoMotorAtPort', '让伺服电机 [COLOR] 连续转动 速度 [SPEED]（−100 到 100）', {
-        ...motorColor, SPEED: number(50)
-    }),
-    command('runServoMotorToAtPort', [
-        '让伺服电机 [COLOR] 转到绝对角度 [ANGLE]° 速度 [SPEED]',
-        '[WAIT] 超时 [TIMEOUT] ms'
-    ], {...motorColor, ANGLE: number(90), ...motorMoveOptions}),
-    command('rotateServoMotorAtPort', [
-        '让伺服电机 [COLOR] 相对转动 [ANGLE]° 速度 [SPEED]',
-        '[WAIT] 超时 [TIMEOUT] ms'
-    ], {...motorColor, ANGLE: number(90), ...motorMoveOptions}),
-    command('runServoMotorForAtPort', [
-        '让伺服电机 [COLOR] 以速度 [SPEED] 转动 [SECONDS] 秒',
-        '[WAIT] 超时 [TIMEOUT] ms（留空自动）'
-    ], {
-        ...motorColor,
-        SPEED: number(50),
-        SECONDS: number(1),
-        WAIT: menu('expansionMotorWait', 'False'),
-        TIMEOUT: {type: ArgumentType.STRING, defaultValue: ''}
-    }),
-    command('waitForServoMotorAtPort', '等待伺服电机 [COLOR] 完成 超时 [TIMEOUT] ms', {
-        ...motorColor, TIMEOUT: number(10000)
-    }),
-    reporter('readServoMotorAtPort', '伺服电机 [COLOR] 的反馈（速度、角度、状态）', motorColor),
-    command('stopServoMotorAtPort', '停止伺服电机 [COLOR]', motorColor),
+    // label('I²C 伺服电机'),
+    // command('runServoMotorAtPort', '让伺服电机 [COLOR] 连续转动 速度 [SPEED]（−100 到 100）', {
+    //     ...motorColor, SPEED: number(50)
+    // }),
+    // command('runServoMotorToAtPort', [
+    //     '让伺服电机 [COLOR] 转到绝对角度 [ANGLE]° 速度 [SPEED]',
+    //     '[WAIT] 超时 [TIMEOUT] ms'
+    // ], {...motorColor, ANGLE: number(90), ...motorMoveOptions}),
+    // command('rotateServoMotorAtPort', [
+    //     '让伺服电机 [COLOR] 相对转动 [ANGLE]° 速度 [SPEED]',
+    //     '[WAIT] 超时 [TIMEOUT] ms'
+    // ], {...motorColor, ANGLE: number(90), ...motorMoveOptions}),
+    // command('runServoMotorForAtPort', [
+    //     '让伺服电机 [COLOR] 以速度 [SPEED] 转动 [SECONDS] 秒',
+    //     '[WAIT] 超时 [TIMEOUT] ms（留空自动）'
+    // ], {
+    //     ...motorColor,
+    //     SPEED: number(50),
+    //     SECONDS: number(1),
+    //     WAIT: menu('expansionMotorWait', 'False'),
+    //     TIMEOUT: {type: ArgumentType.STRING, defaultValue: ''}
+    // }),
+    // command('waitForServoMotorAtPort', '等待伺服电机 [COLOR] 完成 超时 [TIMEOUT] ms', {
+    //     ...motorColor, TIMEOUT: number(10000)
+    // }),
+    // reporter('readServoMotorAtPort', '伺服电机 [COLOR] 的反馈（速度、角度、状态）', motorColor),
+    // command('stopServoMotorAtPort', '停止伺服电机 [COLOR]', motorColor),
 
-    label('通用引脚'),
-    reporter('readGpioDigitalAtPort', '读取引脚 [PIN] 的数字电平 [PULL]', {
-        ...digitalPort, PULL: menu('expansionGpioPull', '')
-    }),
-    command('writeGpioDigitalAtPort', '让引脚 [PIN] 输出数字电平 [VALUE]', {
-        ...digitalPort, VALUE: menu('expansionGpioLevel', '1')
-    }),
-    reporter('readGpioAnalogAtPort', '读取引脚 [PIN] 的 10 位模拟值', analogPort),
-    reporter('readGpioRawAnalogAtPort', '读取引脚 [PIN] 的 12 位原始模拟值', analogPort),
-    command('writeGpioPwmAtPort', '让引脚 [PIN] 输出 PWM 值 [VALUE]（0–1023）', {
-        ...digitalPort, VALUE: number(512)
-    }),
+    // label('通用引脚'),
+    // reporter('readGpioDigitalAtPort', '读取引脚 [PIN] 的数字电平 [PULL]', {
+    //     ...digitalPort, PULL: menu('expansionGpioPull', '')
+    // }),
+    // command('writeGpioDigitalAtPort', '让引脚 [PIN] 输出数字电平 [VALUE]', {
+    //     ...digitalPort, VALUE: menu('expansionGpioLevel', '1')
+    // }),
+    // reporter('readGpioAnalogAtPort', '读取引脚 [PIN] 的 10 位模拟值', analogPort),
+    // reporter('readGpioRawAnalogAtPort', '读取引脚 [PIN] 的 12 位原始模拟值', analogPort),
+    // command('writeGpioPwmAtPort', '让引脚 [PIN] 输出 PWM 值 [VALUE]（0–1023）', {
+    //     ...digitalPort, VALUE: number(512)
+    // }),
 
-    label('直连舵机'),
-    command('writeEdgeServoAngleAtPort', '设置直连舵机 [PIN] 的角度 [ANGLE]°', {
-        ...edgeServoPort, ANGLE: number(90)
-    }),
-    command('detachEdgeServoAtPort', '关闭直连舵机 [PIN] 的输出', edgeServoPort),
-    command('configureEdgeServoAtPort', '配置直连舵机 [PIN] 的脉宽 [MIN] 到 [MAX] µs', {
-        ...edgeServoPort, MIN: number(500), MAX: number(2500)
-    })
+    // label('直连舵机'),
+    // command('writeEdgeServoAngleAtPort', '设置直连舵机 [PIN] 的角度 [ANGLE]°', {
+    //     ...edgeServoPort, ANGLE: number(90)
+    // }),
+    // command('detachEdgeServoAtPort', '关闭直连舵机 [PIN] 的输出', edgeServoPort),
+    // command('configureEdgeServoAtPort', '配置直连舵机 [PIN] 的脉宽 [MIN] 到 [MAX] µs', {
+    //     ...edgeServoPort, MIN: number(500), MAX: number(2500)
+    // })
 ];
 
 const hiddenBlocks = [...legacyBlocks, ...legacyPortSensorBlocks, ...legacyPortLedBlocks]
