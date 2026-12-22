@@ -5,12 +5,86 @@ const currentMode = require('../../util/mode');
 const formatMessage = require('format-message');
 
 const STORAGE_KEY = 'zeroth.websocket.config';
-const DEFAULT_PORT = '12344';
-const VERSION = '1.0';
-const blockico=require('./zerothLogo.png')
+const DEFAULT_PORT = '8765';
+const PROTOCOL_VERSION = '1.4';
+const blockico = require('./zerothLogo.png');
 
-// 动作执行等待 robot.action.event 的最长等待时间（毫秒）
+// 动作执行等待状态上报事件的最长等待时间（毫秒）
 const ACTION_EVENT_TIMEOUT = 60000;
+
+// 是否启用关节舵机角度范围检查（true: 检查范围；false: 不检查范围）
+// 可在此处修改，或在浏览器/控制台设置 window.ENABLE_JOINT_ANGLE_LIMIT_CHECK
+let ENABLE_JOINT_ANGLE_LIMIT_CHECK = false;
+if (typeof window !== 'undefined') {
+    window.ENABLE_JOINT_ANGLE_LIMIT_CHECK = false;
+}
+
+// 舵机角度极限范围 [min, max]（根据 度数范围.png）
+const JOINT_ANGLE_LIMITS = {
+    'left_shoulder_pitch': [-165, 100],
+    'left_shoulder_yaw': [-10, 95],
+    'left_elbow_yaw': [-107, 40],
+    'right_shoulder_pitch': [-165, 100],
+    'right_shoulder_yaw': [-95, 10],
+    'right_elbow_yaw': [-40, 107],
+    'left_hip_yaw': [-8, 8],
+    'left_hip_roll': [-20, 20],
+    'left_hip_pitch': [-78, 123],
+    'left_knee': [-78, 133],
+    'left_ankle_pitch': [-95, 108],
+    'left_ankle_roll': [-60, 30],
+    'right_hip_yaw': [-8, 8],
+    'right_hip_roll': [-20, 20],
+    'right_hip_pitch': [-78, 123],
+    'right_knee': [-78, 133],
+    'right_ankle_pitch': [-95, 108],
+    'right_ankle_roll': [-30, 60],
+    // 别名支持
+    'left_arm_shoulder_pitch': [-165, 100],
+    'left_arm_shoulder_roll': [-10, 95],
+    'left_arm_elbow_roll': [-107, 40],
+    'right_arm_shoulder_pitch': [-165, 100],
+    'right_arm_shoulder_roll': [-95, 10],
+    'right_arm_elbow_roll': [-40, 107],
+    'left_leg_hip_yaw': [-8, 8],
+    'left_leg_hip_roll': [-20, 20],
+    'left_leg_hip_pitch': [-78, 123],
+    'left_leg_knee_pitch': [-78, 133],
+    'left_leg_ankle_pitch': [-95, 108],
+    'left_leg_ankle_roll': [-60, 30],
+    'right_leg_hip_yaw': [-8, 8],
+    'right_leg_hip_roll': [-20, 20],
+    'right_leg_hip_pitch': [-78, 123],
+    'right_leg_knee_pitch': [-78, 133],
+    'right_leg_ankle_pitch': [-95, 108],
+    'right_leg_ankle_roll': [-30, 60],
+    'head_yaw': [-90, 40],
+    'head_pitch': [-31, 37]
+};
+
+const getErrorCodeDesc = code => {
+    const id = `zeroth.errcode.${code}`;
+    const defaults = {
+        0: 'Success / Request Accepted',
+        1001: 'JSON parsing failed',
+        1002: 'Invalid field/UUID or missing business parameters',
+        1003: 'Unsupported request type',
+        1004: 'Invalid parameters or motion precondition not met',
+        1005: 'Joint angle, motion state, or motor feedback missing/expired',
+        2005: 'System state sync in progress, or motion service busy',
+        3002: 'No available emoji command record',
+        4001: 'Audio service unavailable, failed or timed out',
+        5001: 'Internal error, state sync failed, or abnormal response'
+    };
+    if (defaults[code]) {
+        return formatMessage({
+            id,
+            default: defaults[code],
+            description: id
+        });
+    }
+    return '';
+};
 
 const JOINTS = [
     'left_shoulder_pitch',
@@ -35,6 +109,16 @@ const JOINTS = [
     'right_ankle_roll'
 ];
 
+// 上半身（手臂）关节列表（不含预留夹爪）
+const UPPER_BODY_JOINTS = [
+    'left_shoulder_pitch',
+    'left_shoulder_yaw',
+    'left_elbow_yaw',
+    'right_shoulder_pitch',
+    'right_shoulder_yaw',
+    'right_elbow_yaw'
+];
+
 // 夹爪保留槽位索引（发送时需强制置 0）
 const RESERVED_GRIPPER_INDEXES = [3, 7];
 
@@ -45,11 +129,39 @@ const MAX_LOWER_BODY_DELTA = 10;
 // 下半身关节关键字
 const LOWER_BODY_KEYWORDS = ['hip', 'knee', 'ankle'];
 
-const JOINT_STATUS = {
-    0: '运动',
-    1: '锁舵',
-    2: '卸力',
-    '-1': '故障'
+const getJointStatusDesc = code => {
+    switch (code) {
+        case 0:
+            return formatMessage({
+                id: 'zeroth.status.moving',
+                default: 'Moving',
+                description: 'zeroth.status.moving'
+            });
+        case 1:
+            return formatMessage({
+                id: 'zeroth.status.locked',
+                default: 'Locked',
+                description: 'zeroth.status.locked'
+            });
+        case 2:
+            return formatMessage({
+                id: 'zeroth.status.released',
+                default: 'Released',
+                description: 'zeroth.status.released'
+            });
+        case -1:
+            return formatMessage({
+                id: 'zeroth.status.error',
+                default: 'Fault',
+                description: 'zeroth.status.error'
+            });
+        default:
+            return formatMessage({
+                id: 'zeroth.status.unknown',
+                default: 'Unknown Status',
+                description: 'zeroth.status.unknown'
+            });
+    }
 };
 
 const blockIconURI =
@@ -76,6 +188,8 @@ class Zeroth {
         this.headKeyPressed = false;
 
         this.modal = null;
+
+        this.errorModal = null;
 
         this.lastStatus = null;
 
@@ -107,6 +221,7 @@ class Zeroth {
         // 全局停止广播：通知所有正在阻塞/发送中的指令立即停止
         this.stopAll = new BroadcastChannel('stopAll');
         this.stopAll.addEventListener('message', () => {
+            this.sendStopMotion();
             this.abortAll();
         });
 
@@ -119,19 +234,50 @@ class Zeroth {
     }
 
     /**
+     * 发送底层停止运动指令（无超时等待，直接推送至 WebSocket 文本帧）
+     */
+    sendStopMotion() {
+        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+            return;
+        }
+        try {
+            const request = {
+                type: 'motion.control',
+                trace: this.generateUUID(),
+                timestamp: Date.now(),
+                payload: {
+                    operation: 'stop'
+                }
+            };
+            this.ws.send(JSON.stringify(request));
+            console.log('Stop motion command sent (motion.control stop)');
+        } catch (e) {
+            console.warn('Failed to send stop motion command:', e);
+        }
+    }
+
+    /**
      * 中止所有正在进行的阻塞操作与串行队列
      */
     abortAll() {
-        console.log('收到 stopAll，正在中止所有阻塞指令');
+        console.log('stopAll received, aborting all blocking commands');
 
         this._aborted = true;
         this._abortToken += 1;
 
         // 立即中止所有 pending 请求
-        this.rejectAllPending(new Error('收到全局停止指令'));
+        this.rejectAllPending(new Error(formatMessage({
+            id: 'zeroth.error.globalStop',
+            default: 'Global stop command received',
+            description: 'zeroth.error.globalStop'
+        })));
 
-        // 立即中止所有等待 robot.action.event 的动作
-        this.rejectAllActionWaiters(new Error('收到全局停止指令'));
+        // 立即中止所有等待动作事件的 waiter
+        this.rejectAllActionWaiters(new Error(formatMessage({
+            id: 'zeroth.error.globalStop',
+            default: 'Global stop command received',
+            description: 'zeroth.error.globalStop'
+        })));
 
         // 释放串行队列，避免后续积木因上一个未完成而卡住
         this._angleSetQueue = Promise.resolve();
@@ -215,7 +361,7 @@ class Zeroth {
                 if (container.children.length === 0) {
                     container.remove();
                 }
-            }, 300); // 等动画结束
+            }, 300); // Wait for animation to finish
         }, duration);
     }
 
@@ -261,7 +407,7 @@ class Zeroth {
                 };
             }
         } catch (error) {
-            console.error('读取配置失败:', error);
+            console.error('Failed to read config:', error);
         }
 
         return {
@@ -281,7 +427,7 @@ class Zeroth {
                 JSON.stringify(this.config)
             );
         } catch (error) {
-            console.error('保存配置失败:', error);
+            console.error('Failed to save config:', error);
         }
     }
 
@@ -290,14 +436,14 @@ class Zeroth {
      */
     getConnectionStatus() {
         if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-            return '已连接';
+            return 'connected';
         }
 
         if (this.ws && this.ws.readyState === WebSocket.CONNECTING) {
-            return '连接中';
+            return 'connecting';
         }
 
-        return '未连接';
+        return 'disconnected';
     }
 
     /**
@@ -397,7 +543,7 @@ class Zeroth {
                 </label>
 
                 <input id="zeroth-port"
-                    value="12344"
+                    value="${DEFAULT_PORT}"
                     style="
                         width:100%;
                         box-sizing:border-box;
@@ -425,7 +571,7 @@ class Zeroth {
 
                 <div id="zeroth-url"
                     style="font-size:14px;margin-top:5px;word-break:break-all;">
-                    ws://IP:12344/ws
+                    ws://IP:${DEFAULT_PORT}/ws
                 </div>
 
                 <div style="
@@ -601,18 +747,20 @@ class Zeroth {
 
         const connectButton = panel.querySelector('#zeroth-connect');
         const disconnectButton = panel.querySelector('#zeroth-disconnect');
+        const errorText = panel.querySelector('#zeroth-error');
 
         // 把原始状态文字映射到对应的 i18n id
         let statusId = 'zeroth.connectDialog.statusDisconnected';
         let statusDefault = 'Disconnected';
 
-        if (status === '已连接') {
+        if (status === 'connected') {
+            errorText.textContent = '';
             statusId = 'zeroth.connectDialog.statusConnected';
             statusDefault = 'Connected';
-        } else if (status === '连接中') {
+        } else if (status === 'connecting') {
             statusId = 'zeroth.connectDialog.statusConnecting';
             statusDefault = 'Connecting...';
-        } else if (status === '连接失败') {
+        } else if (status === 'error') {
             statusId = 'zeroth.connectDialog.statusError';
             statusDefault = 'Connection Failed';
         }
@@ -623,7 +771,7 @@ class Zeroth {
             description: statusId
         });
 
-        if (status === '已连接') {
+        if (status === 'connected') {
             dot.style.background = '#27ae60';
             connectButton.textContent = formatMessage({
                 id: 'zeroth.connectDialog.statusConnected',
@@ -633,7 +781,7 @@ class Zeroth {
             connectButton.disabled = true;
             connectButton.style.opacity = '0.6';
             disconnectButton.disabled = false;
-        } else if (status === '连接中') {
+        } else if (status === 'connecting') {
             dot.style.background = '#f39c12';
             connectButton.textContent = formatMessage({
                 id: 'zeroth.connectDialog.statusConnecting',
@@ -670,7 +818,11 @@ class Zeroth {
         const port = this.config.port || DEFAULT_PORT;
 
         if (!ip) {
-            this.showError('请输入设备 IP 地址');
+            this.showError(formatMessage({
+                id: 'zeroth.connectDialog.errorNoIp',
+                default: 'Please enter device IP address',
+                description: 'zeroth.connectDialog.errorNoIp'
+            }));
             return;
         }
 
@@ -691,15 +843,15 @@ class Zeroth {
                 this.connected = true;
                 this.connecting = false;
 
-                console.log('Zeroth WebSocket 已连接:', url);
+                console.log('Zeroth WebSocket connected:', url);
 
                 this.updateModalStatus();
 
                 this.startHeartbeat();
 
-                this.fetchAndSaveAngles()
-                    .then(() => console.log('初始关节角度已保存:', this.lastAngles))
-                    .catch(err => console.warn('初始获取关节角度失败:', err.message));
+                this.fetchAndSaveAngles({ silent: true })
+                    .then(() => console.log('Initial joint angles saved:', this.lastAngles))
+                    .catch(err => console.warn('Failed to fetch initial angles:', err.message));
             };
 
             ws.onmessage = event => {
@@ -709,9 +861,13 @@ class Zeroth {
             };
 
             ws.onerror = error => {
-                console.error('WebSocket 错误:', error);
+                console.error('WebSocket error:', error);
 
-                this.showError('WebSocket 连接发生错误');
+                this.showError(formatMessage({
+                    id: 'zeroth.connectDialog.wsError',
+                    default: 'WebSocket connection error occurred',
+                    description: 'zeroth.connectDialog.wsError'
+                }));
 
                 this.updateModalStatus();
             };
@@ -727,15 +883,16 @@ class Zeroth {
 
                 this.stopHeartbeat();
 
-                this.rejectAllPending(
-                    new Error('WebSocket 连接已断开')
-                );
+                const closedErr = new Error(formatMessage({
+                    id: 'zeroth.error.connectionClosed',
+                    default: 'WebSocket connection closed',
+                    description: 'zeroth.error.connectionClosed'
+                }));
 
-                this.rejectAllActionWaiters(
-                    new Error('WebSocket 连接已断开')
-                );
+                this.rejectAllPending(closedErr);
+                this.rejectAllActionWaiters(closedErr);
 
-                console.log('WebSocket 已关闭:', event.code);
+                console.log('WebSocket closed:', event.code);
 
                 this.updateModalStatus();
             };
@@ -768,13 +925,14 @@ class Zeroth {
 
         this.stopHeartbeat();
 
-        this.rejectAllPending(
-            new Error('用户主动断开连接')
-        );
+        const userDisErr = new Error(formatMessage({
+            id: 'zeroth.error.userDisconnect',
+            default: 'User disconnected',
+            description: 'zeroth.error.userDisconnect'
+        }));
 
-        this.rejectAllActionWaiters(
-            new Error('用户主动断开连接')
-        );
+        this.rejectAllPending(userDisErr);
+        this.rejectAllActionWaiters(userDisErr);
 
         this.ws = null;
 
@@ -787,35 +945,183 @@ class Zeroth {
     }
 
     /**
+     * 弹出错误提示窗口
+     */
+    showErrorDialog(title, message) {
+        if (typeof document === 'undefined' || !document.body) return;
+
+        if (this.errorModal) {
+            const msgEl = this.errorModal.panel.querySelector('#zeroth-err-msg');
+            if (msgEl) {
+                msgEl.textContent = message;
+            }
+            return;
+        }
+
+        const overlay = document.createElement('div');
+        overlay.style.cssText = `
+            position: fixed;
+            inset: 0;
+            z-index: 9999999;
+            background: rgba(0,0,0,0.45);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: Arial, sans-serif;
+        `;
+
+        const panel = document.createElement('div');
+        panel.style.cssText = `
+            width: 380px;
+            max-width: calc(100vw - 32px);
+            background: #fff;
+            border-radius: 12px;
+            padding: 22px 24px;
+            box-sizing: border-box;
+            box-shadow: 0 8px 35px rgba(0,0,0,0.25);
+            color: #333;
+        `;
+
+        const titleEl = document.createElement('div');
+        titleEl.style.cssText = 'font-size:18px;font-weight:bold;color:#e74c3c;margin-bottom:12px;';
+        titleEl.textContent = title || formatMessage({
+            id: 'zeroth.dialog.executionError',
+            default: 'Execution Error',
+            description: 'zeroth.dialog.executionError'
+        });
+
+        const msgEl = document.createElement('div');
+        msgEl.id = 'zeroth-err-msg';
+        msgEl.style.cssText = 'font-size:14px;line-height:1.6;color:#444;margin-bottom:20px;word-break:break-word;white-space:pre-wrap;';
+        msgEl.textContent = message;
+
+        const btnWrap = document.createElement('div');
+        btnWrap.style.cssText = 'display:flex;justify-content:flex-end;';
+
+        const okBtn = document.createElement('button');
+        okBtn.textContent = formatMessage({
+            id: 'zeroth.dialog.ok',
+            default: 'OK',
+            description: 'zeroth.dialog.ok'
+        });
+        okBtn.style.cssText = `
+            padding: 8px 22px;
+            border: 0;
+            border-radius: 6px;
+            background: #e74c3c;
+            color: #fff;
+            font-size: 14px;
+            cursor: pointer;
+        `;
+        okBtn.onclick = () => {
+            overlay.remove();
+            this.errorModal = null;
+        };
+
+        btnWrap.appendChild(okBtn);
+        panel.appendChild(titleEl);
+        panel.appendChild(msgEl);
+        panel.appendChild(btnWrap);
+        overlay.appendChild(panel);
+        document.body.appendChild(overlay);
+
+        this.errorModal = { overlay, panel };
+    }
+
+    /**
+     * 当积木执行返回非成功状态时：停止所有程序并弹窗提示错误码/错误信息
+     */
+    handleBlockError(code, message) {
+        const descText = code !== undefined && code !== null ? getErrorCodeDesc(code) : '';
+        const desc = descText ? ` (${descText})` : '';
+        const parts = [];
+
+        const errCodePrefix = formatMessage({
+            id: 'zeroth.dialog.errorCodePrefix',
+            default: 'Error Code:',
+            description: 'zeroth.dialog.errorCodePrefix'
+        });
+        const errMsgPrefix = formatMessage({
+            id: 'zeroth.dialog.errorMessagePrefix',
+            default: 'Error Message:',
+            description: 'zeroth.dialog.errorMessagePrefix'
+        });
+
+        if (code !== undefined && code !== null) {
+            parts.push(`${errCodePrefix} ${code}${desc}`);
+        }
+        if (message) {
+            parts.push(`${errMsgPrefix} ${message}`);
+        }
+
+        const defaultDetail = formatMessage({
+            id: 'zeroth.dialog.deviceNonSuccess',
+            default: 'Device returned non-success status',
+            description: 'zeroth.dialog.deviceNonSuccess'
+        });
+        const detail = parts.join('\n') || defaultDetail;
+
+        console.error('Block execution failed, stopping all programs:', detail);
+
+        try {
+            if (this.runtime && typeof this.runtime.stopAll === 'function') {
+                this.runtime.stopAll();
+            }
+        } catch (e) {
+            console.warn('runtime.stopAll call failed:', e);
+        }
+
+        this.sendStopMotion();
+        this.abortAll();
+
+        const dialogTitle = formatMessage({
+            id: 'zeroth.dialog.deviceAbnormal',
+            default: 'Device Execution Error',
+            description: 'zeroth.dialog.deviceAbnormal'
+        });
+        this.showErrorDialog(dialogTitle, detail);
+    }
+
+    /**
      * 统一发送协议请求
      */
-    sendRequest(type, payload = {}, timeout = 5000) {
+    sendRequest(type, payload = {}, timeout = 5000, options = {}) {
         return new Promise((resolve, reject) => {
             if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-                reject(new Error('设备尚未连接'));
+                reject(new Error(formatMessage({
+                    id: 'zeroth.error.deviceNotConnected',
+                    default: 'Device not connected',
+                    description: 'zeroth.error.deviceNotConnected'
+                })));
                 return;
             }
 
             const trace = this.generateUUID();
 
             const request = {
-                version: VERSION,
                 type,
                 trace,
                 timestamp: Date.now(),
                 payload
             };
 
+            const expectedType = type === 'system.ping' ? 'system.pong' : type;
+
             const timer = setTimeout(() => {
                 this.pendingRequests.delete(trace);
-                reject(new Error(`请求超时: ${type}`));
+                reject(new Error(formatMessage({
+                    id: 'zeroth.error.requestTimeout',
+                    default: 'Request timeout: {type}',
+                    description: 'zeroth.error.requestTimeout'
+                }, { type })));
             }, timeout);
 
             this.pendingRequests.set(trace, {
                 resolve,
                 reject,
                 timer,
-                expectedType: `${type}.response`
+                expectedType,
+                silent: Boolean(options.silent)
             });
 
             try {
@@ -824,58 +1130,14 @@ class Zeroth {
                 if (new TextEncoder().encode(data).length > 65536) {
                     clearTimeout(timer);
                     this.pendingRequests.delete(trace);
-                    reject(new Error('请求超过 64KB 限制'));
+                    reject(new Error(formatMessage({
+                        id: 'zeroth.error.requestTooLarge',
+                        default: 'Request exceeds 64KB limit',
+                        description: 'zeroth.error.requestTooLarge'
+                    })));
                     return;
                 }
 
-                console.log(data)
-                this.ws.send(data);
-            } catch (error) {
-                clearTimeout(timer);
-                this.pendingRequests.delete(trace);
-                reject(error);
-            }
-        });
-    }
-
-    /**
-     * 返回 trace 供 action 阻塞等待使用
-     * 与 sendRequest 类似，但把 trace 暴露出去
-     */
-    sendActionExecuteRequest(action, parameters = {}, timeout = 5000) {
-        return new Promise((resolve, reject) => {
-            if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-                reject(new Error('设备尚未连接'));
-                return;
-            }
-
-            const trace = this.generateUUID();
-
-            const request = {
-                version: VERSION,
-                type: 'robot.action.execute',
-                trace,
-                timestamp: Date.now(),
-                payload: {
-                    action,
-                    parameters
-                }
-            };
-
-            const timer = setTimeout(() => {
-                this.pendingRequests.delete(trace);
-                reject(new Error(`请求超时: robot.action.execute`));
-            }, timeout);
-
-            this.pendingRequests.set(trace, {
-                resolve: payload => resolve({ trace, payload }),
-                reject,
-                timer,
-                expectedType: 'robot.action.execute.response'
-            });
-
-            try {
-                const data = JSON.stringify(request);
                 console.log(data);
                 this.ws.send(data);
             } catch (error) {
@@ -887,21 +1149,89 @@ class Zeroth {
     }
 
     /**
-     * 等待指定 trace 的 robot.action.event
-     * succeeded -> resolve(payload)；failed -> reject(Error)
-     * 超时 -> reject(Error)
+     * 发送运动控制或动作请求（motion.control / motion.action）
+     * 返回 { trace, payload } 供阻塞等待后续状态上报使用
      */
-    waitForActionEvent(trace, timeout = ACTION_EVENT_TIMEOUT) {
+    sendMotionRequest(type, payload = {}, timeout = 5000) {
+        return new Promise((resolve, reject) => {
+            if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+                reject(new Error(formatMessage({
+                    id: 'zeroth.error.deviceNotConnected',
+                    default: 'Device not connected',
+                    description: 'zeroth.error.deviceNotConnected'
+                })));
+                return;
+            }
+
+            const trace = this.generateUUID();
+
+            const request = {
+                type,
+                trace,
+                timestamp: Date.now(),
+                payload
+            };
+
+            const timer = setTimeout(() => {
+                this.pendingRequests.delete(trace);
+                reject(new Error(formatMessage({
+                    id: 'zeroth.error.requestTimeout',
+                    default: 'Request timeout: {type}',
+                    description: 'zeroth.error.requestTimeout'
+                }, { type })));
+            }, timeout);
+
+            this.pendingRequests.set(trace, {
+                resolve: resPayload => resolve({ trace, payload: resPayload }),
+                reject,
+                timer,
+                expectedType: type,
+                silent: false
+            });
+
+            try {
+                const data = JSON.stringify(request);
+
+                if (new TextEncoder().encode(data).length > 65536) {
+                    clearTimeout(timer);
+                    this.pendingRequests.delete(trace);
+                    reject(new Error(formatMessage({
+                        id: 'zeroth.error.requestTooLarge',
+                        default: 'Request exceeds 64KB limit',
+                        description: 'zeroth.error.requestTooLarge'
+                    })));
+                    return;
+                }
+
+                console.log(data);
+                this.ws.send(data);
+            } catch (error) {
+                clearTimeout(timer);
+                this.pendingRequests.delete(trace);
+                reject(error);
+            }
+        });
+    }
+
+    /**
+     * 等待指定 trace 的运动/动作终态上报（motion.control / motion.action）
+     */
+    waitForMotionEvent(trace, type, timeout = ACTION_EVENT_TIMEOUT) {
         return new Promise((resolve, reject) => {
             const timer = setTimeout(() => {
                 this._actionWaiters.delete(trace);
-                reject(new Error(`等待动作完成超时（trace: ${trace}）`));
+                reject(new Error(formatMessage({
+                    id: 'zeroth.error.actionWaitTimeout',
+                    default: 'Waiting for action completion timed out (trace: {trace})',
+                    description: 'zeroth.error.actionWaitTimeout'
+                }, { trace })));
             }, timeout);
 
             this._actionWaiters.set(trace, {
                 resolve,
                 reject,
-                timer
+                timer,
+                expectedType: type
             });
         });
     }
@@ -930,7 +1260,7 @@ class Zeroth {
         try {
             message = JSON.parse(rawData);
         } catch (error) {
-            console.error('收到无效 JSON:', rawData);
+            console.error('Invalid JSON received:', rawData);
             return;
         }
 
@@ -941,74 +1271,130 @@ class Zeroth {
         // 匹配请求响应
         if (message.trace && this.pendingRequests.has(message.trace)) {
             const pending = this.pendingRequests.get(message.trace);
+            const payload = message.payload || {};
 
             if (message.type !== pending.expectedType) {
-                if(message.type!="system.pong" && pending.expectedType!="system.ping.response"){
-                    console.warn('响应类型不匹配:', message.type);
-                    return;
-                }
+                console.warn('Response type mismatch:', message.type, 'expected:', pending.expectedType);
+                return;
             }
 
             clearTimeout(pending.timer);
             this.pendingRequests.delete(message.trace);
 
-            const payload = message.payload || {};
+            const isCodeSuccess = payload.code === 0;
+            const isAccepted = payload.accepted !== false;
 
-            if (payload.code === 0) {
+            if (isCodeSuccess && isAccepted) {
                 pending.resolve(payload);
             } else {
-                pending.reject(
-                    new Error(
-                        `设备返回错误 ${payload.code}: ${payload.message || ''}`
-                    )
-                );
+                const errCode = payload.code;
+                const errMsg = payload.message || (payload.accepted === false
+                    ? formatMessage({
+                        id: 'zeroth.error.commandRefused',
+                        default: 'Request refused by device',
+                        description: 'zeroth.error.commandRefused'
+                    })
+                    : formatMessage({
+                        id: 'zeroth.error.unknownError',
+                        default: 'Unknown error',
+                        description: 'zeroth.error.unknownError'
+                    }));
+                const error = new Error(`Device error ${errCode}: ${errMsg}`);
+                pending.reject(error);
+
+                if (!pending.silent) {
+                    this.handleBlockError(errCode, errMsg);
+                }
+            }
+
+            return;
+        }
+
+        // 运动控制 / 动作状态上报（与请求同 trace、同 type）
+        if (message.type === 'motion.control' || message.type === 'motion.action') {
+            console.log(`${message.type} status report:`, message.payload);
+
+            const trace = message.trace;
+            const payload = message.payload || {};
+
+            let waiter = null;
+            let waiterTrace = trace;
+            if (trace && this._actionWaiters.has(trace)) {
+                waiter = this._actionWaiters.get(trace);
+            } else if (!trace && this._actionWaiters.size === 1) {
+                const [singleTrace, singleWaiter] = this._actionWaiters.entries().next().value;
+                if (singleWaiter.expectedType === message.type) {
+                    waiter = singleWaiter;
+                    waiterTrace = singleTrace;
+                }
+            }
+
+            if (waiter) {
+                const status = payload.status;
+
+                // 进行中状态继续等待
+                if (
+                    status === 'moving' ||
+                    status === 'strafe_left' ||
+                    status === 'strafe_right' ||
+                    status === 'running' ||
+                    status === 'pending' ||
+                    status === 'started'
+                ) {
+                    return;
+                }
+
+                this._actionWaiters.delete(waiterTrace);
+                clearTimeout(waiter.timer);
+
+                const hasErrorMsg = Boolean(payload.err_msg);
+                const isEmergencyStopped = payload.emergency_stopped === true;
+                const isSuccessStatus =
+                    status === 'idle' ||
+                    status === 'succeeded' ||
+                    status === 'completed' ||
+                    status === 'done' ||
+                    status === 'finished' ||
+                    status === 'success';
+
+                if (isSuccessStatus && !hasErrorMsg && !isEmergencyStopped) {
+                    waiter.resolve(payload);
+                } else {
+                    const rawErrMsg = payload.err_msg || payload.message || status;
+                    const errMsg = formatMessage({
+                        id: 'zeroth.error.actionFailed',
+                        default: 'Action execution failed: {message}',
+                        description: 'zeroth.error.actionFailed'
+                    }, { message: rawErrMsg || 'unknown' });
+
+                    waiter.reject(new Error(errMsg));
+
+                    if (status !== 'canceled' || hasErrorMsg || isEmergencyStopped) {
+                        this.handleBlockError(payload.code, errMsg);
+                    }
+                }
             }
 
             return;
         }
 
         if (message.type === 'actuator.joint.event') {
-            console.log('关节执行事件:', message.payload);
+            console.log('Joint execution event:', message.payload);
             return;
         }
 
-        if (message.type === 'robot.action.event') {
-            console.log('机器人动作事件:', message.payload);
-
-            const trace = message.trace;
-
-            if (trace && this._actionWaiters.has(trace)) {
-                const waiter = this._actionWaiters.get(trace);
-                this._actionWaiters.delete(trace);
-                clearTimeout(waiter.timer);
-
-                const payload = message.payload || {};
-
-                if (payload.status === 'succeeded') {
-                    waiter.resolve(payload);
-                } else {
-                    waiter.reject(
-                        new Error(
-                            `动作执行失败（${payload.action || ''}）: ${payload.message || payload.status || 'unknown'}`
-                        )
-                    );
-                }
-            }
-
-            return;
-        }
         if (message.type === 'hardware.key.event') {
             const payload = message.payload || {};
         
             if (payload.source === 'head') {
                 this.headKeyPressed = payload.pressed === true;
-                console.log('头部按键状态:', this.headKeyPressed, payload);
+                console.log('Head key state:', this.headKeyPressed, payload);
             }
         
             return;
         }
 
-        console.log('收到未匹配消息:', message);
+        console.log('Unmatched message received:', message);
     }
 
     /**
@@ -1035,7 +1421,7 @@ class Zeroth {
                 return;
             }
 
-            this.sendRequest('system.ping', {}, 10000)
+            this.sendRequest('system.ping', {}, 10000, { silent: true })
                 .then(() => {
                     this.heartbeatMissCount = 0;
                 })
@@ -1043,25 +1429,26 @@ class Zeroth {
                     this.heartbeatMissCount += 1;
 
                     console.warn(
-                        `心跳失败 (${this.heartbeatMissCount}/3):`,
+                        `Heartbeat missed (${this.heartbeatMissCount}/3):`,
                         error.message
                     );
 
                     if (this.heartbeatMissCount >= 3) {
-                        console.error('连续 3 次心跳失败，判定连接不可用');
+                        console.error('Continuous 3 heartbeat failures, marking connection unavailable');
 
                         this.stopHeartbeat();
 
                         this.connected = false;
                         this.connecting = false;
 
-                        this.rejectAllPending(
-                            new Error('心跳超时，连接不可用')
-                        );
+                        const hbErr = new Error(formatMessage({
+                            id: 'zeroth.error.heartbeatTimeout',
+                            default: 'Heartbeat timed out, connection unavailable',
+                            description: 'zeroth.error.heartbeatTimeout'
+                        }));
 
-                        this.rejectAllActionWaiters(
-                            new Error('心跳超时，连接不可用')
-                        );
+                        this.rejectAllPending(hbErr);
+                        this.rejectAllActionWaiters(hbErr);
 
                         if (this.ws) {
                             try {
@@ -1102,42 +1489,52 @@ class Zeroth {
             return result.volume;
         } catch (error) {
             console.error(error);
-            return `错误: ${error.message}`;
+            return `Error: ${error.message}`;
         }
     }
 
     // ==================== 设备动作控制 ====================
 
     /**
-     * 执行机器人动作并阻塞等待 robot.action.event
+     * 执行运动控制或动作并阻塞等待完成上报
      */
-    async executeRobotAction(action, parameters = {}, timeout = ACTION_EVENT_TIMEOUT) {
+    async executeMotion(type, payload = {}, timeout = ACTION_EVENT_TIMEOUT) {
         const { trace, payload: responsePayload } =
-            await this.sendActionExecuteRequest(action, parameters);
+            await this.sendMotionRequest(type, payload);
 
         if (!responsePayload || responsePayload.accepted !== true) {
-            throw new Error(
-                `动作未被设备接受（${action}）: ${responsePayload && responsePayload.message || 'unknown'}`
-            );
+            const rawMsg = (responsePayload && responsePayload.message) || 'unknown';
+            const msg = formatMessage({
+                id: 'zeroth.error.actionNotAccepted',
+                default: 'Command refused by device ({type}): {message}',
+                description: 'zeroth.error.actionNotAccepted'
+            }, { type, message: rawMsg });
+            this.handleBlockError(responsePayload && responsePayload.code, msg);
+            throw new Error(msg);
         }
 
-        const eventPayload = await this.waitForActionEvent(trace, timeout);
+        const eventPayload = await this.waitForMotionEvent(trace, type, timeout);
 
         return eventPayload;
     }
 
     /**
-     * 发送机器人动作，不等待完成（非阻塞）
+     * 发送运动控制或动作，不等待完成（非阻塞）
      * 只校验 accepted=true 即返回
      */
-    async sendRobotActionNoWait(action, parameters = {}) {
+    async sendMotionNoWait(type, payload = {}) {
         const { payload: responsePayload } =
-            await this.sendActionExecuteRequest(action, parameters);
+            await this.sendMotionRequest(type, payload);
 
         if (!responsePayload || responsePayload.accepted !== true) {
-            throw new Error(
-                `动作未被设备接受（${action}）: ${responsePayload && responsePayload.message || 'unknown'}`
-            );
+            const rawMsg = (responsePayload && responsePayload.message) || 'unknown';
+            const msg = formatMessage({
+                id: 'zeroth.error.actionNotAccepted',
+                default: 'Command refused by device ({type}): {message}',
+                description: 'zeroth.error.actionNotAccepted'
+            }, { type, message: rawMsg });
+            this.handleBlockError(responsePayload && responsePayload.code, msg);
+            throw new Error(msg);
         }
 
         return true;
@@ -1148,134 +1545,358 @@ class Zeroth {
      */
     async actionStandUp() {
         try {
-            await this.executeRobotAction('stand_up', {});
-            return '动作已完成';
+            await this.executeMotion('motion.action', {
+                operation: 'start',
+                action: 'stand_up'
+            });
+            return formatMessage({
+                id: 'zeroth.msg.actionCompleted',
+                default: 'Action completed',
+                description: 'zeroth.msg.actionCompleted'
+            });
         } catch (error) {
-            return `错误: ${error.message}`;
+            return `Error: ${error.message}`;
         }
     }
 
     /**
      * 前进/后退
+     * 新协议 motion.control (operation: move) 使用 linear_x、angular_z、duration_ms
      * @param {object} args
      * @param {string} args.DIRECTION forward | backward
-     * @param {number} args.DISTANCE 米
+     * @param {number} args.SPEED 速度 (m/s)
+     * @param {number} args.DURATION 持续时间 (ms)
      * @param {boolean} block true=阻塞到动作完成，false=发送后立即返回
      */
     async actionMove(args, block) {
         const direction = args.DIRECTION;
-        const distance = Number(args.DISTANCE);
+        const speed = Math.abs(Number(args.SPEED));
+        const duration = Math.round(Number(args.DURATION));
 
         if (direction !== 'forward' && direction !== 'backward') {
-            return `错误: 未知方向 ${direction}`;
+            return formatMessage({
+                id: 'zeroth.error.unknownDirection',
+                default: 'Error: Unknown direction {direction}',
+                description: 'zeroth.error.unknownDirection'
+            }, { direction });
         }
 
-        if (!Number.isFinite(distance) || distance < 0.05 || distance > 0.5) {
-            return '距离必须在 0.05 至 0.5 米之间';
+        if (!Number.isFinite(speed) || speed <= 0) {
+            return formatMessage({
+                id: 'zeroth.error.invalidSpeed',
+                default: 'Speed must be a valid number greater than 0',
+                description: 'zeroth.error.invalidSpeed'
+            });
         }
 
-        const action = direction === 'forward' ? 'go-forward' : 'go-backward';
+        if (!Number.isFinite(duration) || duration < 1 || duration > 2147483647) {
+            return formatMessage({
+                id: 'zeroth.error.invalidDuration',
+                default: 'Duration must be between 1 and 2147483647 ms',
+                description: 'zeroth.error.invalidDuration'
+            });
+        }
+
+        const linearX = direction === 'forward' ? speed : -speed;
+        const payload = {
+            operation: 'move',
+            linear_x: linearX,
+            angular_z: 0,
+            duration_ms: duration
+        };
 
         try {
             if (block) {
-                await this.executeRobotAction(action, { distance_m: distance });
-                return '动作已完成';
+                const waitTimeout = Math.max(ACTION_EVENT_TIMEOUT, duration + 10000);
+                await this.executeMotion('motion.control', payload, waitTimeout);
+                return formatMessage({
+                    id: 'zeroth.msg.actionCompleted',
+                    default: 'Action completed',
+                    description: 'zeroth.msg.actionCompleted'
+                });
             } else {
-                await this.sendRobotActionNoWait(action, { distance_m: distance });
-                return '动作已发送';
+                await this.sendMotionNoWait('motion.control', payload);
+                return formatMessage({
+                    id: 'zeroth.msg.actionSent',
+                    default: 'Action sent',
+                    description: 'zeroth.msg.actionSent'
+                });
             }
         } catch (error) {
-            return `错误: ${error.message}`;
+            return `Error: ${error.message}`;
         }
     }
 
     /**
-     * 左移/右移
+     * 左移/右移（双足横移）
      */
     async actionStrafe(args, block) {
         const direction = args.DIRECTION;
-        const duration = Number(args.DURATION);
+        const duration = Math.round(Number(args.DURATION));
 
         if (direction !== 'left' && direction !== 'right') {
-            return `错误: 未知方向 ${direction}`;
+            return formatMessage({
+                id: 'zeroth.error.unknownDirection',
+                default: 'Error: Unknown direction {direction}',
+                description: 'zeroth.error.unknownDirection'
+            }, { direction });
         }
 
-        if (!Number.isFinite(duration) || duration < 100 || duration > 5000) {
-            return '持续时间必须在 100 至 5000 毫秒之间';
+        if (!Number.isFinite(duration) || duration < 1 || duration > 2147483647) {
+            return formatMessage({
+                id: 'zeroth.error.invalidDuration',
+                default: 'Duration must be between 1 and 2147483647 ms',
+                description: 'zeroth.error.invalidDuration'
+            });
         }
 
-        const action = direction === 'left' ? 'go-left' : 'go-right';
+        const payload = {
+            operation: 'strafe',
+            direction,
+            duration_ms: duration
+        };
 
         try {
             if (block) {
-                await this.executeRobotAction(action, { duration_ms: duration });
-                return '动作已完成';
+                const waitTimeout = Math.max(ACTION_EVENT_TIMEOUT, duration + 10000);
+                await this.executeMotion('motion.control', payload, waitTimeout);
+                return formatMessage({
+                    id: 'zeroth.msg.actionCompleted',
+                    default: 'Action completed',
+                    description: 'zeroth.msg.actionCompleted'
+                });
             } else {
-                await this.sendRobotActionNoWait(action, { duration_ms: duration });
-                return '动作已发送';
+                await this.sendMotionNoWait('motion.control', payload);
+                return formatMessage({
+                    id: 'zeroth.msg.actionSent',
+                    default: 'Action sent',
+                    description: 'zeroth.msg.actionSent'
+                });
             }
         } catch (error) {
-            return `错误: ${error.message}`;
+            return `Error: ${error.message}`;
         }
     }
 
     /**
      * 原地左转/右转
+     * 新协议 motion.action (operation: start, action: rotate)，左转正角度，右转负角度
      */
     async actionSpin(args, block) {
         const direction = args.DIRECTION;
         const angle = Number(args.ANGLE);
 
         if (direction !== 'left' && direction !== 'right') {
-            return `错误: 未知方向 ${direction}`;
+            return formatMessage({
+                id: 'zeroth.error.unknownDirection',
+                default: 'Error: Unknown direction {direction}',
+                description: 'zeroth.error.unknownDirection'
+            }, { direction });
         }
 
         if (!Number.isFinite(angle) || angle < 1 || angle > 180) {
-            return '角度必须在 1 至 180 度之间';
+            return formatMessage({
+                id: 'zeroth.error.invalidAngleRange',
+                default: 'Angle must be between 1 and 180 degrees',
+                description: 'zeroth.error.invalidAngleRange'
+            });
         }
 
-        const action = direction === 'left' ? 'spin-left' : 'spin-right';
+        const angleDeg = direction === 'left' ? angle : -angle;
+        const payload = {
+            operation: 'start',
+            action: 'rotate',
+            angle_deg: angleDeg,
+            timeout_ms: 15000
+        };
 
         try {
             if (block) {
-                await this.executeRobotAction(action, { angle_deg: angle });
-                return '动作已完成';
+                await this.executeMotion('motion.action', payload);
+                return formatMessage({
+                    id: 'zeroth.msg.actionCompleted',
+                    default: 'Action completed',
+                    description: 'zeroth.msg.actionCompleted'
+                });
             } else {
-                await this.sendRobotActionNoWait(action, { angle_deg: angle });
-                return '动作已发送';
+                await this.sendMotionNoWait('motion.action', payload);
+                return formatMessage({
+                    id: 'zeroth.msg.actionSent',
+                    default: 'Action sent',
+                    description: 'zeroth.msg.actionSent'
+                });
             }
         } catch (error) {
-            return `错误: ${error.message}`;
+            return `Error: ${error.message}`;
         }
     }
 
     /**
      * 向前行进并左转/右转
+     * 新协议 motion.control (operation: move) 参数 linear_x、angular_z、duration_ms
+     * @param {object} args
+     * @param {string} args.DIRECTION left | right
+     * @param {number} args.LINEAR_SPEED 线速度 (m/s)
+     * @param {number} args.ANGULAR_SPEED 角速度 (度/秒)
+     * @param {number} args.DURATION 持续时间 (ms)
+     * @param {boolean} block true=阻塞到动作完成，false=发送后立即返回
      */
     async actionTurn(args, block) {
         const direction = args.DIRECTION;
-        const duration = Number(args.DURATION);
+        const linearSpeed = Number(args.LINEAR_SPEED);
+        const angularSpeed = Math.abs(Number(args.ANGULAR_SPEED));
+        const duration = Math.round(Number(args.DURATION));
 
         if (direction !== 'left' && direction !== 'right') {
-            return `错误: 未知方向 ${direction}`;
+            return formatMessage({
+                id: 'zeroth.error.unknownDirection',
+                default: 'Error: Unknown direction {direction}',
+                description: 'zeroth.error.unknownDirection'
+            }, { direction });
         }
 
-        if (!Number.isFinite(duration) || duration < 100 || duration > 5000) {
-            return '持续时间必须在 100 至 5000 毫秒之间';
+        if (!Number.isFinite(linearSpeed)) {
+            return formatMessage({
+                id: 'zeroth.error.invalidLinearSpeed',
+                default: 'Linear speed must be a valid number',
+                description: 'zeroth.error.invalidLinearSpeed'
+            });
         }
 
-        const action = direction === 'left' ? 'turn-left' : 'turn-right';
+        if (!Number.isFinite(angularSpeed) || angularSpeed <= 0) {
+            return formatMessage({
+                id: 'zeroth.error.invalidAngularSpeed',
+                default: 'Angular speed must be a valid number greater than 0',
+                description: 'zeroth.error.invalidAngularSpeed'
+            });
+        }
+
+        if (!Number.isFinite(duration) || duration < 1 || duration > 2147483647) {
+            return formatMessage({
+                id: 'zeroth.error.invalidDuration',
+                default: 'Duration must be between 1 and 2147483647 ms',
+                description: 'zeroth.error.invalidDuration'
+            });
+        }
+
+        const angularZ = direction === 'left' ? angularSpeed : -angularSpeed;
+        const payload = {
+            operation: 'move',
+            linear_x: linearSpeed,
+            angular_z: angularZ,
+            duration_ms: duration
+        };
 
         try {
             if (block) {
-                await this.executeRobotAction(action, { duration_ms: duration });
-                return '动作已完成';
+                const waitTimeout = Math.max(ACTION_EVENT_TIMEOUT, duration + 10000);
+                await this.executeMotion('motion.control', payload, waitTimeout);
+                return formatMessage({
+                    id: 'zeroth.msg.actionCompleted',
+                    default: 'Action completed',
+                    description: 'zeroth.msg.actionCompleted'
+                });
             } else {
-                await this.sendRobotActionNoWait(action, { duration_ms: duration });
-                return '动作已发送';
+                await this.sendMotionNoWait('motion.control', payload);
+                return formatMessage({
+                    id: 'zeroth.msg.actionSent',
+                    default: 'Action sent',
+                    description: 'zeroth.msg.actionSent'
+                });
             }
         } catch (error) {
-            return `错误: ${error.message}`;
+            return `Error: ${error.message}`;
+        }
+    }
+
+    /**
+     * 停止运动
+     */
+    async actionStop() {
+        try {
+            await this.sendMotionNoWait('motion.control', { operation: 'stop' });
+            return formatMessage({
+                id: 'zeroth.msg.stopped',
+                default: 'Stopped',
+                description: 'zeroth.msg.stopped'
+            });
+        } catch (error) {
+            return `Error: ${error.message}`;
+        }
+    }
+
+    /**
+     * 持续运动（最大时间 2147483647 ms，非阻塞，可通过停止运动积木停止）
+     */
+    async actionMoveContinuous(args) {
+        const direction = args.DIRECTION;
+        const maxDuration = 2147483647;
+        let payload;
+
+        switch (direction) {
+            case 'forward':
+                payload = {
+                    operation: 'move',
+                    linear_x: 0.08,
+                    angular_z: 0,
+                    duration_ms: maxDuration
+                };
+                break;
+            case 'backward':
+                payload = {
+                    operation: 'move',
+                    linear_x: -0.06,
+                    angular_z: 0,
+                    duration_ms: maxDuration
+                };
+                break;
+            case 'turn_left':
+                payload = {
+                    operation: 'move',
+                    linear_x: 0.015,
+                    angular_z: 8,
+                    duration_ms: maxDuration
+                };
+                break;
+            case 'turn_right':
+                payload = {
+                    operation: 'move',
+                    linear_x: 0.015,
+                    angular_z: -8,
+                    duration_ms: maxDuration
+                };
+                break;
+            case 'strafe_left':
+                payload = {
+                    operation: 'strafe',
+                    direction: 'left',
+                    duration_ms: maxDuration
+                };
+                break;
+            case 'strafe_right':
+                payload = {
+                    operation: 'strafe',
+                    direction: 'right',
+                    duration_ms: maxDuration
+                };
+                break;
+            default:
+                return formatMessage({
+                    id: 'zeroth.error.unknownDirection',
+                    default: 'Error: Unknown direction {direction}',
+                    description: 'zeroth.error.unknownDirection'
+                }, { direction });
+        }
+
+        try {
+            await this.sendMotionNoWait('motion.control', payload);
+            return formatMessage({
+                id: 'zeroth.msg.continuousMoveStarted',
+                default: 'Continuous movement started',
+                description: 'zeroth.msg.continuousMoveStarted'
+            });
+        } catch (error) {
+            return `Error: ${error.message}`;
         }
     }
 
@@ -1292,27 +1913,33 @@ class Zeroth {
                 result.status.map((value, index) => ({
                     joint: JOINTS[index],
                     code: value,
-                    status: JOINT_STATUS[value] || '未知状态'
+                    status: getJointStatusDesc(value)
                 }))
             );
         } catch (error) {
             console.error(error);
-            return `错误: ${error.message}`;
+            return `Error: ${error.message}`;
         }
     }
 
     /**
      * 获取全部关节角度并保存到 this.lastAngles
      */
-    async fetchAndSaveAngles() {
+    async fetchAndSaveAngles(options = {}) {
         const result = await this.sendRequest(
             'actuator.angle.get',
-            {}
+            {},
+            5000,
+            options
         );
 
         if (!Array.isArray(result.angle) ||
             result.angle.length !== JOINTS.length) {
-            throw new Error('设备返回的角度数据格式不正确');
+            throw new Error(formatMessage({
+                id: 'zeroth.error.angleDataInvalid',
+                default: 'Invalid angle data format received from device',
+                description: 'zeroth.error.angleDataInvalid'
+            }));
         }
 
         this.lastAngles = result.angle;
@@ -1332,7 +1959,7 @@ class Zeroth {
             );
         } catch (error) {
             console.error(error);
-            return `错误: ${error.message}`;
+            return `Error: ${error.message}`;
         }
     }
 
@@ -1350,14 +1977,18 @@ class Zeroth {
             const index = JOINTS.indexOf(joint);
 
             if (index < 0 || index >= result.status.length) {
-                return '未知关节';
+                return formatMessage({
+                    id: 'zeroth.error.unknownJoint',
+                    default: 'Unknown joint: {joint}',
+                    description: 'zeroth.error.unknownJoint'
+                }, { joint });
             }
 
             const value = result.status[index];
 
-            return JOINT_STATUS[value] || '未知状态';
+            return getJointStatusDesc(value);
         } catch (error) {
-            return `错误: ${error.message}`;
+            return `Error: ${error.message}`;
         }
     }
 
@@ -1369,7 +2000,11 @@ class Zeroth {
         const index = JOINTS.indexOf(joint);
 
         if (index < 0) {
-            return '未知关节';
+            return formatMessage({
+                id: 'zeroth.error.unknownJoint',
+                default: 'Unknown joint: {joint}',
+                description: 'zeroth.error.unknownJoint'
+            }, { joint });
         }
 
         try {
@@ -1377,7 +2012,22 @@ class Zeroth {
 
             return angles[index];
         } catch (error) {
-            return `错误: ${error.message}`;
+            return `Error: ${error.message}`;
+        }
+    }
+    /**
+     * 获取上半身所有关节度数
+     */
+    async getJointAnglearm(){
+        try {
+            const angles = await this.fetchAndSaveAngles();
+
+            const result = angles.slice(0, 8)
+                .filter((_, index) => index !== 3 && index !== 7)
+                .map(Math.trunc);
+            return result;
+        } catch (error) {
+            return `Error: ${error.message}`;
         }
     }
 
@@ -1386,57 +2036,110 @@ class Zeroth {
     }
 
     /**
-     * 设置单个关节角度
+     * 设置单个关节角度（包含度数范围.png极限范围检查与防跌倒delta限制）
      */
     setJointAngle(args) {
         const token = this._abortToken;
 
         const run = async () => {
             if (this.isAborted(token)) {
-                return '已停止';
+                return formatMessage({
+                    id: 'zeroth.msg.stopped',
+                    default: 'Stopped',
+                    description: 'zeroth.msg.stopped'
+                });
             }
 
             const joint = args.JOINT;
             const angle = Number(args.ANGLE);
 
             if (!Number.isFinite(angle)) {
-                return '错误: 角度必须是有效数字';
+                return formatMessage({
+                    id: 'zeroth.error.angleMustBeNumber',
+                    default: 'Error: Angle must be a valid number',
+                    description: 'zeroth.error.angleMustBeNumber'
+                });
             }
 
             const index = JOINTS.indexOf(joint);
 
             if (index < 0) {
-                return `错误: 未知关节 ${joint}`;
+                return formatMessage({
+                    id: 'zeroth.error.unknownJoint',
+                    default: 'Unknown joint: {joint}',
+                    description: 'zeroth.error.unknownJoint'
+                }, { joint });
+            }
+
+            // 检查是否在舵机允许的角度极限范围内 (度数范围.png，由全局变量 ENABLE_JOINT_ANGLE_LIMIT_CHECK 控制是否启用)
+            const shouldCheckLimit = (typeof window !== 'undefined' && typeof window.ENABLE_JOINT_ANGLE_LIMIT_CHECK === 'boolean')
+                ? window.ENABLE_JOINT_ANGLE_LIMIT_CHECK
+                : ENABLE_JOINT_ANGLE_LIMIT_CHECK;
+
+            if (shouldCheckLimit) {
+                const limit = JOINT_ANGLE_LIMITS[joint];
+                if (limit) {
+                    const [minDeg, maxDeg] = limit;
+                    if (angle < minDeg || angle > maxDeg) {
+                        const errorMsg = formatMessage({
+                            id: 'zeroth.error.jointAngleOutOfRange',
+                            default: 'Joint {joint} angle {angle}° is out of valid range [{min}°, {max}°]',
+                            description: 'zeroth.error.jointAngleOutOfRange'
+                        }, {
+                            joint,
+                            angle,
+                            min: minDeg,
+                            max: maxDeg
+                        });
+
+                        this.handleBlockError(1004, errorMsg);
+                        return errorMsg;
+                    }
+                }
             }
 
             try {
                 const currentAngles = await this.fetchAndSaveAngles();
 
                 if (this.isAborted(token)) {
-                    return '已停止';
+                    return formatMessage({
+                        id: 'zeroth.msg.stopped',
+                        default: 'Stopped',
+                        description: 'zeroth.msg.stopped'
+                    });
                 }
 
                 if (this.isLowerBodyJoint(joint)) {
                     const current = currentAngles[index];
 
                     if (!Number.isFinite(current)) {
-                        return `错误: 无法读取关节 ${joint} 的当前角度`;
+                        return formatMessage({
+                            id: 'zeroth.error.cannotReadAngle',
+                            default: 'Error: Cannot read current angle of joint {joint}',
+                            description: 'zeroth.error.cannotReadAngle'
+                        }, { joint });
                     }
 
                     if (Math.abs(angle - current) > MAX_LOWER_BODY_DELTA) {
-                        const message =
-                            `设置的角度与当前角度不能超过${MAX_LOWER_BODY_DELTA}度` +
-                            `（${joint} 当前 ${current}°，目标 ${angle}°）`;
+                        const message = formatMessage({
+                            id: 'zeroth.error.lowerBodyDeltaExceeded',
+                            default: 'Angle change cannot exceed {maxDelta}° ({joint} current: {current}°, target: {target}°)',
+                            description: 'zeroth.error.lowerBodyDeltaExceeded'
+                        }, {
+                            maxDelta: MAX_LOWER_BODY_DELTA,
+                            joint,
+                            current,
+                            target: angle
+                        });
 
                         this.showToast(message);
+                        this.handleBlockError(1004, message);
 
-                        try {
-                            this.runtime.stopAll();
-                        } catch (e) {
-                            console.warn('runtime.stopAll 调用失败:', e);
-                        }
-
-                        return '已停止';
+                        return formatMessage({
+                            id: 'zeroth.msg.stopped',
+                            default: 'Stopped',
+                            description: 'zeroth.msg.stopped'
+                        });
                     }
                 }
 
@@ -1455,21 +2158,39 @@ class Zeroth {
                 );
 
                 if (this.isAborted(token)) {
-                    return '已停止';
+                    return formatMessage({
+                        id: 'zeroth.msg.stopped',
+                        default: 'Stopped',
+                        description: 'zeroth.msg.stopped'
+                    });
                 }
 
                 if (result.accepted !== true) {
-                    return '设备拒绝了指令';
+                    const errMsg = result.message || formatMessage({
+                        id: 'zeroth.error.commandRefused',
+                        default: 'Request refused by device',
+                        description: 'zeroth.error.commandRefused'
+                    });
+                    this.handleBlockError(result.code, errMsg);
+                    return errMsg;
                 }
 
-                await this.waitUntilJointReached(index, angle, 3, 200, 30000, token);
+                await this.waitUntilJointReached(index, angle, 5, 200, 30000, token);
 
-                return '指令已接受';
+                return formatMessage({
+                    id: 'zeroth.msg.commandAccepted',
+                    default: 'Command accepted',
+                    description: 'zeroth.msg.commandAccepted'
+                });
             } catch (error) {
                 if (this.isAborted(token)) {
-                    return '已停止';
+                    return formatMessage({
+                        id: 'zeroth.msg.stopped',
+                        default: 'Stopped',
+                        description: 'zeroth.msg.stopped'
+                    });
                 }
-                return `错误: ${error.message}`;
+                return `Error: ${error.message}`;
             }
         };
 
@@ -1497,13 +2218,19 @@ class Zeroth {
             }
 
             if (Date.now() - startTime > maxWait) {
-                throw new Error(
-                    `等待关节到达目标角度超时（目标 ${targetAngle}°，容差 ±${tolerance}°）`
-                );
+                throw new Error(formatMessage({
+                    id: 'zeroth.error.waitAngleTimeout',
+                    default: 'Timed out waiting for joint to reach target angle (target {target}°, tolerance ±{tolerance}°)',
+                    description: 'zeroth.error.waitAngleTimeout'
+                }, { target: targetAngle, tolerance }));
             }
 
             if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-                throw new Error('设备连接已断开');
+                throw new Error(formatMessage({
+                    id: 'zeroth.error.connectionClosed',
+                    default: 'WebSocket connection closed',
+                    description: 'zeroth.error.connectionClosed'
+                }));
             }
 
             try {
@@ -1523,11 +2250,303 @@ class Zeroth {
                 if (this.isAborted(token)) {
                     return;
                 }
-                console.warn('轮询关节角度失败，将重试:', error.message);
+                console.warn('Polling joint angle failed, will retry:', error.message);
             }
 
             await new Promise(resolve => setTimeout(resolve, pollInterval));
         }
+    }
+
+    /**
+     * 轮询读取全部关节角度，直到所有指定目标关节的角度与目标值相差均 ≤ tolerance 度
+     */
+    async waitUntilJointsReached(
+        targets,
+        tolerance = 5,
+        pollInterval = 200,
+        maxWait = 30000,
+        token
+    ) {
+        const startTime = Date.now();
+
+        while (true) {
+            if (this.isAborted(token)) {
+                return;
+            }
+
+            if (Date.now() - startTime > maxWait) {
+                throw new Error(formatMessage({
+                    id: 'zeroth.error.waitUpperBodyTimeout',
+                    default: 'Timed out waiting for upper body joints to reach target angles',
+                    description: 'zeroth.error.waitUpperBodyTimeout'
+                }));
+            }
+
+            if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+                throw new Error(formatMessage({
+                    id: 'zeroth.error.connectionClosed',
+                    default: 'WebSocket connection closed',
+                    description: 'zeroth.error.connectionClosed'
+                }));
+            }
+
+            try {
+                const angles = await this.fetchAndSaveAngles();
+
+                if (this.isAborted(token)) {
+                    return;
+                }
+
+                const allReached = targets.every(t => {
+                    const current = angles[t.index];
+                    return Number.isFinite(current) && Math.abs(current - t.angle) <= tolerance;
+                });
+
+                if (allReached) {
+                    return;
+                }
+            } catch (error) {
+                if (this.isAborted(token)) {
+                    return;
+                }
+                console.warn('Polling joint angles failed, will retry:', error.message);
+            }
+
+            await new Promise(resolve => setTimeout(resolve, pollInterval));
+        }
+    }
+
+    /**
+     * 同时设置所有上半身（手臂）舵机角度
+     * 下半身角度保持当前实时获取的度数
+     * 根据全局变量 ENABLE_JOINT_ANGLE_LIMIT_CHECK 控制是否检查度数范围
+     */
+    setUpperBodyJointAngles(args) {
+        const token = this._abortToken;
+
+        const run = async () => {
+            if (this.isAborted(token)) {
+                return formatMessage({
+                    id: 'zeroth.msg.stopped',
+                    default: 'Stopped',
+                    description: 'zeroth.msg.stopped'
+                });
+            }
+
+            const jointSlots = [
+                { joint: args.JOINT1, angleRaw: args.ANGLE1 },
+                { joint: args.JOINT2, angleRaw: args.ANGLE2 },
+                { joint: args.JOINT3, angleRaw: args.ANGLE3 },
+                { joint: args.JOINT4, angleRaw: args.ANGLE4 },
+                { joint: args.JOINT5, angleRaw: args.ANGLE5 },
+                { joint: args.JOINT6, angleRaw: args.ANGLE6 }
+            ];
+
+            const targets = [];
+            for (let i = 0; i < jointSlots.length; i++) {
+                const { joint, angleRaw } = jointSlots[i];
+                const angle = Number(angleRaw);
+
+                if (!Number.isFinite(angle)) {
+                    return formatMessage({
+                        id: 'zeroth.error.angleMustBeNumber',
+                        default: 'Error: Angle must be a valid number',
+                        description: 'zeroth.error.angleMustBeNumber'
+                    });
+                }
+
+                const index = JOINTS.indexOf(joint);
+                if (index < 0) {
+                    return formatMessage({
+                        id: 'zeroth.error.unknownJoint',
+                        default: 'Unknown joint: {joint}',
+                        description: 'zeroth.error.unknownJoint'
+                    }, { joint });
+                }
+
+                targets.push({ joint, index, angle });
+            }
+
+            // 检查是否在舵机允许的角度极限范围内 (度数范围.png，由全局变量 ENABLE_JOINT_ANGLE_LIMIT_CHECK 控制是否启用)
+            const shouldCheckLimit = (typeof window !== 'undefined' && typeof window.ENABLE_JOINT_ANGLE_LIMIT_CHECK === 'boolean')
+                ? window.ENABLE_JOINT_ANGLE_LIMIT_CHECK
+                : ENABLE_JOINT_ANGLE_LIMIT_CHECK;
+
+            if (shouldCheckLimit) {
+                for (const t of targets) {
+                    const limit = JOINT_ANGLE_LIMITS[t.joint];
+                    if (limit) {
+                        const [minDeg, maxDeg] = limit;
+                        if (t.angle < minDeg || t.angle > maxDeg) {
+                            const errorMsg = formatMessage({
+                                id: 'zeroth.error.jointAngleOutOfRange',
+                                default: 'Joint {joint} angle {angle}° is out of valid range [{min}°, {max}°]',
+                                description: 'zeroth.error.jointAngleOutOfRange'
+                            }, {
+                                joint: t.joint,
+                                angle: t.angle,
+                                min: minDeg,
+                                max: maxDeg
+                            });
+
+                            this.handleBlockError(1004, errorMsg);
+                            return errorMsg;
+                        }
+                    }
+                }
+            }
+
+            try {
+                // 下半身度数使用实时获取的度数
+                const currentAngles = await this.fetchAndSaveAngles();
+
+                if (this.isAborted(token)) {
+                    return formatMessage({
+                        id: 'zeroth.msg.stopped',
+                        default: 'Stopped',
+                        description: 'zeroth.msg.stopped'
+                    });
+                }
+
+                // 兜底检查：若包含下半身关节则检查防跌倒 delta 限制
+                for (const t of targets) {
+                    if (this.isLowerBodyJoint(t.joint)) {
+                        const current = currentAngles[t.index];
+                        if (!Number.isFinite(current)) {
+                            return formatMessage({
+                                id: 'zeroth.error.cannotReadAngle',
+                                default: 'Error: Cannot read current angle of joint {joint}',
+                                description: 'zeroth.error.cannotReadAngle'
+                            }, { joint: t.joint });
+                        }
+                        if (Math.abs(t.angle - current) > MAX_LOWER_BODY_DELTA) {
+                            const message = formatMessage({
+                                id: 'zeroth.error.lowerBodyDeltaExceeded',
+                                default: 'Angle change cannot exceed {maxDelta}° ({joint} current: {current}°, target: {target}°)',
+                                description: 'zeroth.error.lowerBodyDeltaExceeded'
+                            }, {
+                                maxDelta: MAX_LOWER_BODY_DELTA,
+                                joint: t.joint,
+                                current,
+                                target: t.angle
+                            });
+
+                            this.showToast(message);
+                            this.handleBlockError(1004, message);
+                            return formatMessage({
+                                id: 'zeroth.msg.stopped',
+                                default: 'Stopped',
+                                description: 'zeroth.msg.stopped'
+                            });
+                        }
+                    }
+                }
+
+                const angles = currentAngles.slice();
+                for (const t of targets) {
+                    angles[t.index] = t.angle;
+                }
+
+                for (const i of RESERVED_GRIPPER_INDEXES) {
+                    angles[i] = 0;
+                }
+
+                const result = await this.sendRequest(
+                    'actuator.angle.set',
+                    {
+                        angle: angles
+                    }
+                );
+
+                if (this.isAborted(token)) {
+                    return formatMessage({
+                        id: 'zeroth.msg.stopped',
+                        default: 'Stopped',
+                        description: 'zeroth.msg.stopped'
+                    });
+                }
+
+                if (result.accepted !== true) {
+                    const errMsg = result.message || formatMessage({
+                        id: 'zeroth.error.commandRefused',
+                        default: 'Request refused by device',
+                        description: 'zeroth.error.commandRefused'
+                    });
+                    this.handleBlockError(result.code, errMsg);
+                    return errMsg;
+                }
+
+                await this.waitUntilJointsReached(targets, 5, 200, 30000, token);
+
+                return formatMessage({
+                    id: 'zeroth.msg.commandAccepted',
+                    default: 'Command accepted',
+                    description: 'zeroth.msg.commandAccepted'
+                });
+            } catch (error) {
+                if (this.isAborted(token)) {
+                    return formatMessage({
+                        id: 'zeroth.msg.stopped',
+                        default: 'Stopped',
+                        description: 'zeroth.msg.stopped'
+                    });
+                }
+                return `Error: ${error.message}`;
+            }
+        };
+
+        const queued = this._angleSetQueue.then(run, run);
+        this._angleSetQueue = queued.catch(() => {});
+        return queued;
+    }
+
+    /**
+     * 按 getJointAnglearm 的顺序设置上半身角度，接受数组或逗号分隔的字符串。
+     * 复用原有设置逻辑，实时读取下半身角度、将夹爪占位置零并等待到位。
+     */
+    setUpperBodyJointAnglesFromList(args) {
+        let values = args.ANGLES;
+
+        if (typeof values === 'string') {
+            const text = values.trim();
+            try {
+                values = text.startsWith('[') ? JSON.parse(text) : text.split(',');
+            } catch (error) {
+                values = null;
+            }
+        }
+
+        if (!Array.isArray(values) || values.length !== UPPER_BODY_JOINTS.length) {
+            return formatMessage({
+                id: 'zeroth.error.upperBodyAngleListInvalid',
+                default: 'Error: Provide exactly six upper body angles as an array or a comma-separated string',
+                description: 'zeroth.error.upperBodyAngleListInvalid'
+            });
+        }
+
+        const angles = Array.from(values, value => {
+            if (typeof value !== 'number' &&
+                (typeof value !== 'string' || value.trim() === '')) {
+                return NaN;
+            }
+            return Number(value);
+        });
+
+        if (!angles.every(Number.isFinite)) {
+            return formatMessage({
+                id: 'zeroth.error.angleMustBeNumber',
+                default: 'Error: Angle must be a valid number',
+                description: 'zeroth.error.angleMustBeNumber'
+            });
+        }
+
+        const jointArgs = {};
+        UPPER_BODY_JOINTS.forEach((joint, index) => {
+            jointArgs[`JOINT${index + 1}`] = joint;
+            jointArgs[`ANGLE${index + 1}`] = angles[index];
+        });
+
+        return this.setUpperBodyJointAngles(jointArgs);
     }
 
     async emojiGet() {
@@ -1550,7 +2569,11 @@ class Zeroth {
         const index = Number(args.INDEX);
 
         if (!Number.isInteger(index) || index < 0 || index > 71) {
-            return '表情编号必须在 0-71 之间';
+            return formatMessage({
+                id: 'zeroth.error.emojiRange',
+                default: 'Emoji number must be between 0 and 71',
+                description: 'zeroth.error.emojiRange'
+            });
         }
 
         try {
@@ -1561,16 +2584,39 @@ class Zeroth {
                 }
             );
 
-            return result.accepted === true
-                ? '表情设置指令已接受'
-                : '设备拒绝了表情设置';
+            if (result.accepted !== true) {
+                const errMsg = result.message || formatMessage({
+                    id: 'zeroth.error.emojiRefused',
+                    default: 'Device refused emoji setting',
+                    description: 'zeroth.error.emojiRefused'
+                });
+                this.handleBlockError(result.code, errMsg);
+                return errMsg;
+            }
+
+            return formatMessage({
+                id: 'zeroth.msg.emojiAccepted',
+                default: 'Emoji setting accepted',
+                description: 'zeroth.msg.emojiAccepted'
+            });
         } catch (error) {
-            return `错误: ${error.message}`;
+            return `Error: ${error.message}`;
         }
     }
 
     getJointMenu() {
         return JOINTS.map(joint => ({
+            text: formatMessage({
+                id: `zeroth.joint.${joint}`,
+                default: joint,
+                description: `zeroth.joint.${joint}`
+            }),
+            value: joint
+        }));
+    }
+
+    getUpperBodyJointMenu() {
+        return UPPER_BODY_JOINTS.map(joint => ({
             text: formatMessage({
                 id: `zeroth.joint.${joint}`,
                 default: joint,
@@ -1666,6 +2712,59 @@ class Zeroth {
         ];
     }
 
+    getContinuousDirMenu() {
+        return [
+            {
+                text: formatMessage({
+                    id: 'zeroth.continuousDir.forward',
+                    default: 'forward',
+                    description: 'zeroth.continuousDir.forward'
+                }),
+                value: 'forward'
+            },
+            {
+                text: formatMessage({
+                    id: 'zeroth.continuousDir.backward',
+                    default: 'backward',
+                    description: 'zeroth.continuousDir.backward'
+                }),
+                value: 'backward'
+            },
+            {
+                text: formatMessage({
+                    id: 'zeroth.continuousDir.turnLeft',
+                    default: 'turn left',
+                    description: 'zeroth.continuousDir.turnLeft'
+                }),
+                value: 'turn_left'
+            },
+            {
+                text: formatMessage({
+                    id: 'zeroth.continuousDir.turnRight',
+                    default: 'turn right',
+                    description: 'zeroth.continuousDir.turnRight'
+                }),
+                value: 'turn_right'
+            },
+            {
+                text: formatMessage({
+                    id: 'zeroth.continuousDir.strafeLeft',
+                    default: 'strafe left',
+                    description: 'zeroth.continuousDir.strafeLeft'
+                }),
+                value: 'strafe_left'
+            },
+            {
+                text: formatMessage({
+                    id: 'zeroth.continuousDir.strafeRight',
+                    default: 'strafe right',
+                    description: 'zeroth.continuousDir.strafeRight'
+                }),
+                value: 'strafe_right'
+            }
+        ];
+    }
+
     getInfo() {
         return {
             id: 'zeroth',
@@ -1722,6 +2821,88 @@ class Zeroth {
                     }
                 },
                 {
+                    opcode: 'setUpperBodyJointAngles',
+                    blockType: BlockType.COMMAND,
+                    text: formatMessage({
+                        id: 'zeroth.block.setUpperBodyJointAngles',
+                        default: 'Set upper body joints [JOINT1] [ANGLE1]° [JOINT2] [ANGLE2]° [JOINT3] [ANGLE3]° [JOINT4] [ANGLE4]° [JOINT5] [ANGLE5]° [JOINT6] [ANGLE6]°',
+                        description: 'zeroth.block.setUpperBodyJointAngles'
+                    }),
+                    blockIconURI: blockico,
+                    arguments: {
+                        JOINT1: {
+                            type: ArgumentType.STRING,
+                            menu: 'UPPER_BODY_JOINT_MENU',
+                            defaultValue: 'left_shoulder_pitch'
+                        },
+                        ANGLE1: {
+                            type: ArgumentType.NUMBER,
+                            defaultValue: 0
+                        },
+                        JOINT2: {
+                            type: ArgumentType.STRING,
+                            menu: 'UPPER_BODY_JOINT_MENU',
+                            defaultValue: 'left_shoulder_yaw'
+                        },
+                        ANGLE2: {
+                            type: ArgumentType.NUMBER,
+                            defaultValue: 0
+                        },
+                        JOINT3: {
+                            type: ArgumentType.STRING,
+                            menu: 'UPPER_BODY_JOINT_MENU',
+                            defaultValue: 'left_elbow_yaw'
+                        },
+                        ANGLE3: {
+                            type: ArgumentType.NUMBER,
+                            defaultValue: 0
+                        },
+                        JOINT4: {
+                            type: ArgumentType.STRING,
+                            menu: 'UPPER_BODY_JOINT_MENU',
+                            defaultValue: 'right_shoulder_pitch'
+                        },
+                        ANGLE4: {
+                            type: ArgumentType.NUMBER,
+                            defaultValue: 0
+                        },
+                        JOINT5: {
+                            type: ArgumentType.STRING,
+                            menu: 'UPPER_BODY_JOINT_MENU',
+                            defaultValue: 'right_shoulder_yaw'
+                        },
+                        ANGLE5: {
+                            type: ArgumentType.NUMBER,
+                            defaultValue: 0
+                        },
+                        JOINT6: {
+                            type: ArgumentType.STRING,
+                            menu: 'UPPER_BODY_JOINT_MENU',
+                            defaultValue: 'right_elbow_yaw'
+                        },
+                        ANGLE6: {
+                            type: ArgumentType.NUMBER,
+                            defaultValue: 0
+                        }
+                    }
+                },
+                {
+                    opcode: 'setUpperBodyJointAnglesFromList',
+                    blockType: BlockType.COMMAND,
+                    text: formatMessage({
+                        id: 'zeroth.block.setUpperBodyJointAnglesFromList',
+                        default: 'Set upper body angles [ANGLES]',
+                        description: 'zeroth.block.setUpperBodyJointAnglesFromList'
+                    }),
+                    blockIconURI: blockico,
+                    arguments: {
+                        ANGLES: {
+                            type: ArgumentType.STRING,
+                            defaultValue: '0,0,0,0,0,0'
+                        }
+                    }
+                },
+                {
                     opcode: 'emojiSet',
                     blockType: BlockType.COMMAND,
                     text: formatMessage({
@@ -1748,14 +2929,45 @@ class Zeroth {
                     })
                 },
 
+                // ===== 停止运动 =====
+                {
+                    opcode: 'actionStop',
+                    blockType: BlockType.COMMAND,
+                    blockIconURI: blockico,
+                    text: formatMessage({
+                        id: 'zeroth.block.actionStop',
+                        default: 'Stop Motion',
+                        description: 'zeroth.block.actionStop'
+                    })
+                },
+
+                // ===== 持续运动（最大时间，非阻塞） =====
+                {
+                    opcode: 'actionMoveContinuous',
+                    blockType: BlockType.COMMAND,
+                    blockIconURI: blockico,
+                    text: formatMessage({
+                        id: 'zeroth.block.actionMoveContinuous',
+                        default: 'Keep [DIRECTION]',
+                        description: 'zeroth.block.actionMoveContinuous'
+                    }),
+                    arguments: {
+                        DIRECTION: {
+                            type: ArgumentType.STRING,
+                            menu: 'CONTINUOUS_DIR_MENU',
+                            defaultValue: 'forward'
+                        }
+                    }
+                },
+
                 // ===== 前进/后退：阻塞版 =====
                 {
                     opcode: 'actionMoveBlocking',
                     blockType: BlockType.COMMAND,
                     text: formatMessage({
-                        id: 'zeroth.block.actionMoveBlocking',
-                        default: '[DIRECTION] [DISTANCE] meters until finished',
-                        description: 'zeroth.block.actionMoveBlocking'
+                        id: 'zeroth.block.actionMoveSpeedDurationBlocking',
+                        default: '[DIRECTION] at speed [SPEED] m/s for [DURATION] ms until finished',
+                        description: 'zeroth.block.actionMoveSpeedDurationBlocking'
                     }),
                     blockIconURI: blockico,
                     arguments: {
@@ -1764,9 +2976,13 @@ class Zeroth {
                             menu: 'MOVE_MENU',
                             defaultValue: 'forward'
                         },
-                        DISTANCE: {
+                        SPEED: {
                             type: ArgumentType.NUMBER,
-                            defaultValue: 0.3
+                            defaultValue: 0.08
+                        },
+                        DURATION: {
+                            type: ArgumentType.NUMBER,
+                            defaultValue: 2000
                         }
                     }
                 },
@@ -1775,9 +2991,9 @@ class Zeroth {
                     opcode: 'actionMoveNoWait',
                     blockType: BlockType.COMMAND,
                     text: formatMessage({
-                        id: 'zeroth.block.actionMoveNoWait',
-                        default: '[DIRECTION] [DISTANCE] meters',
-                        description: 'zeroth.block.actionMoveNoWait'
+                        id: 'zeroth.block.actionMoveSpeedDurationNoWait',
+                        default: '[DIRECTION] at speed [SPEED] m/s for [DURATION] ms',
+                        description: 'zeroth.block.actionMoveSpeedDurationNoWait'
                     }),
                     blockIconURI: blockico,
                     arguments: {
@@ -1786,9 +3002,13 @@ class Zeroth {
                             menu: 'MOVE_MENU',
                             defaultValue: 'forward'
                         },
-                        DISTANCE: {
+                        SPEED: {
                             type: ArgumentType.NUMBER,
-                            defaultValue: 0.3
+                            defaultValue: 0.08
+                        },
+                        DURATION: {
+                            type: ArgumentType.NUMBER,
+                            defaultValue: 2000
                         }
                     }
                 },
@@ -1888,9 +3108,9 @@ class Zeroth {
                     opcode: 'actionTurnBlocking',
                     blockType: BlockType.COMMAND,
                     text: formatMessage({
-                        id: 'zeroth.block.actionTurnBlocking',
-                        default: '[DIRECTION] [DURATION] ms until finished',
-                        description: 'zeroth.block.actionTurnBlocking'
+                        id: 'zeroth.block.actionTurnSpeedDurationBlocking',
+                        default: '[DIRECTION] linear speed [LINEAR_SPEED] m/s angular speed [ANGULAR_SPEED] deg/s for [DURATION] ms until finished',
+                        description: 'zeroth.block.actionTurnSpeedDurationBlocking'
                     }),
                     blockIconURI: blockico,
                     arguments: {
@@ -1899,9 +3119,17 @@ class Zeroth {
                             menu: 'TURN_MENU',
                             defaultValue: 'left'
                         },
+                        LINEAR_SPEED: {
+                            type: ArgumentType.NUMBER,
+                            defaultValue: 0.015
+                        },
+                        ANGULAR_SPEED: {
+                            type: ArgumentType.NUMBER,
+                            defaultValue: 8
+                        },
                         DURATION: {
                             type: ArgumentType.NUMBER,
-                            defaultValue: 1000
+                            defaultValue: 2000
                         }
                     }
                 },
@@ -1910,9 +3138,9 @@ class Zeroth {
                     opcode: 'actionTurnNoWait',
                     blockType: BlockType.COMMAND,
                     text: formatMessage({
-                        id: 'zeroth.block.actionTurnNoWait',
-                        default: '[DIRECTION] [DURATION] ms',
-                        description: 'zeroth.block.actionTurnNoWait'
+                        id: 'zeroth.block.actionTurnSpeedDurationNoWait',
+                        default: '[DIRECTION] linear speed [LINEAR_SPEED] m/s angular speed [ANGULAR_SPEED] deg/s for [DURATION] ms',
+                        description: 'zeroth.block.actionTurnSpeedDurationNoWait'
                     }),
                     blockIconURI: blockico,
                     arguments: {
@@ -1921,9 +3149,17 @@ class Zeroth {
                             menu: 'TURN_MENU',
                             defaultValue: 'left'
                         },
+                        LINEAR_SPEED: {
+                            type: ArgumentType.NUMBER,
+                            defaultValue: 0.015
+                        },
+                        ANGULAR_SPEED: {
+                            type: ArgumentType.NUMBER,
+                            defaultValue: 8
+                        },
                         DURATION: {
                             type: ArgumentType.NUMBER,
-                            defaultValue: 1000
+                            defaultValue: 2000
                         }
                     }
                 },
@@ -1972,6 +3208,20 @@ class Zeroth {
                         }
                     }
                 },
+                {
+                    opcode: 'getJointAnglearm',
+                    blockType: BlockType.REPORTER,
+                    text: formatMessage({
+                        id: 'zeroth.block.getJointAnglearm',
+                        default: 'Get all angle of Arm',
+                        description: 'zeroth.block.getJointAnglearm'
+                    }),
+                    blockIconURI: blockico,
+                    arguments: {
+                        
+                    },
+                    disableMonitor: true
+                },
 
                 {
                     opcode: 'emojiGet',
@@ -2015,6 +3265,10 @@ class Zeroth {
                     acceptReporters: false,
                     items: 'getJointMenu'
                 },
+                UPPER_BODY_JOINT_MENU: {
+                    acceptReporters: false,
+                    items: 'getUpperBodyJointMenu'
+                },
                 MOVE_MENU: {
                     acceptReporters: false,
                     items: 'getMoveMenu'
@@ -2030,6 +3284,10 @@ class Zeroth {
                 TURN_MENU: {
                     acceptReporters: false,
                     items: 'getTurnMenu'
+                },
+                CONTINUOUS_DIR_MENU: {
+                    acceptReporters: false,
+                    items: 'getContinuousDirMenu'
                 }
             }
         };
